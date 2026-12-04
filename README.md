@@ -1,48 +1,60 @@
 # YTMusic – Flutter Music Player
 
-A Flutter-based Android music player project exploring YouTube Music search, audio playback, background media controls, personal libraries and locally managed playlists.
+An unofficial, open-source Android music player built with **Dart and Flutter**, powered by YouTube Music discovery and audio streams.
 
-**Repository:** https://github.com/chrisbin95/ytmusic
+- **Repository:** https://github.com/chrisbin95/ytmusic
+- **Android Application ID:** `com.chrisbin95.ytmusic`
 
-> **Development status:** Initial implementation committed. Flutter analysis and Android release build verification are in progress. Features should not be considered fully verified until tested on a physical Android device.
+> **Development status:** Core application, CI build pipeline, permanent application ID (`com.chrisbin95.ytmusic`), and release-signing configuration have been implemented. Release-signed APKs and GitHub Releases have not yet been published, and physical Android device testing is pending.
+
+---
 
 ## Features
 
-The application is designed to include:
+Implemented in the current codebase:
 
-- YouTube Music search.
-- Song, album and artist discovery.
-- Audio playback and queue management.
-- Mini player and Now Playing screen.
-- Background audio playback.
-- Android notification and lock-screen media controls.
-- Bluetooth media controls.
-- Radio and related-track functionality.
-- Liked songs and custom playlists.
-- Search history.
-- Local audio caching.
-- Configurable cache limits.
-- Dark Material 3-inspired interface.
+- **YouTube Music Search & Discovery:** Debounced search returning categorized **Songs**, **Albums**, and **Artists**, plus persistent recent search history.
+- **Audio Playback & Queue Management:** Powered by `just_audio` (ExoPlayer) with pre-buffering, seekable progress bar, shuffle, repeat (`none`, `all`, `one`), and an **Up Next** queue sheet (tap to jump, swipe to remove).
+- **Radio Mode:** **Start Radio** / **Radio On** toggle automatically fetches related/recommended tracks and appends them seamlessly to the queue.
+- **Background Play & Media Controls:** Foreground media playback service (`audio_service`) with Android lock-screen controls, notification controls, and Bluetooth AVRCP metadata/button support.
+- **Zero-Jitter Caching & Recovery:** Temporary disk caching via `LockCachingAudioSource` with automatic stream URL expiry detection and retry on transient network drops.
+- **Personal Library:** Like/save tracks and organize them into custom local playlists persisted on-device.
+- **Storage & Settings:** View temporary audio cache size, clear the cache, configure the maximum cache limit (128 MB–2048 MB), and toggle Auto-Queue Radio and High-Quality Audio.
+- **Dark Material 3 UI:** Persistent expandable Mini Player, full-screen Now Playing view with dynamic album-art color extraction, and smooth animations.
 
-Feature availability and reliability remain subject to testing and upstream service compatibility.
+---
 
 ## Technology Stack
 
 | Component | Technology |
-|---|---|
-| Application | Flutter / Dart |
-| State management | Riverpod |
-| Audio playback | just_audio |
-| Background audio | audio_service |
-| YouTube integration | youtube_explode_dart |
-| Search integration | YouTube Music InnerTube |
-| Local persistence | Hive CE |
-| Image caching | cached_network_image |
-| Artwork colors | palette_generator_plus |
-| Android build | Gradle / Kotlin |
+| :--- | :--- |
+| Application | Flutter `3.29.3` / Dart `3.7.2` |
+| State management | `flutter_riverpod` (`Notifier` / `NotifierProvider`) |
+| Audio playback | `just_audio` (ExoPlayer + `LockCachingAudioSource`) |
+| Background & media session | `audio_service` |
+| Stream & metadata extraction | `youtube_explode_dart` |
+| Search & Radio discovery | YouTube Music InnerTube (`WEB_REMIX` with `compute()` isolate parsing) |
+| Local persistence | Hive CE (`hive_ce`, `hive_ce_flutter`) |
+| Image caching | `cached_network_image` |
+| Dynamic artwork colors | `palette_generator_plus` |
+| Android build | Gradle `8.7` / AGP `8.5.2` / Kotlin `1.9.24` / Java `17` |
 | CI/CD | GitHub Actions |
 
-## Project Structure
+---
+
+## Build Environment
+
+| Tool / SDK | Version |
+| :--- | :--- |
+| Flutter SDK | `3.29.3` (`stable` channel) |
+| Dart SDK | `3.7.2` |
+| Java / JDK | `17` (`temurin`) |
+| Android Gradle Plugin (AGP) | `8.5.2` |
+| Gradle Wrapper | `8.7` |
+| Kotlin Gradle Plugin | `1.9.24` |
+| Android SDK | `compileSdk 35`, `targetSdk 35`, `minSdk 24` |
+
+### Project Structure
 
 ```text
 ytmusic-app/
@@ -51,8 +63,16 @@ ytmusic-app/
 │       └── build-apk.yml
 ├── android/
 │   ├── app/
-│   ├── gradle/
-│   └── ...
+│   │   ├── build.gradle
+│   │   ├── proguard-rules.pro
+│   │   └── src/main/
+│   │       ├── AndroidManifest.xml
+│   │       ├── kotlin/com/chrisbin95/ytmusic/MainActivity.kt
+│   │       └── res/
+│   ├── gradle/wrapper/gradle-wrapper.properties
+│   ├── build.gradle
+│   ├── gradle.properties
+│   └── settings.gradle
 ├── lib/
 │   ├── models/
 │   ├── providers/
@@ -68,208 +88,110 @@ ytmusic-app/
 └── README.md
 ```
 
-## Prerequisites
+---
 
-For local development:
-
-- Flutter SDK.
-- Dart SDK compatible with the selected Flutter version.
-- Android Studio or Android SDK.
-- Java Development Kit 17.
-- Git.
-
-## Installation
-
-Clone the repository:
+## Local Development & Verification
 
 ```bash
 git clone https://github.com/chrisbin95/ytmusic.git
 cd ytmusic
-```
-
-Install dependencies:
-
-```bash
 flutter pub get
-```
-
-Check the Flutter installation:
-
-```bash
-flutter doctor
-```
-
-## Running the Application
-
-Connect an Android device or start an emulator.
-
-Check available devices:
-
-```bash
-flutter devices
-```
-
-Run the application:
-
-```bash
-flutter run
-```
-
-## Testing and Code Analysis
-
-Format Dart files:
-
-```bash
-dart format .
-```
-
-Run static analysis:
-
-```bash
-flutter analyze
-```
-
-Run unit tests:
-
-```bash
+dart format --set-exit-if-changed .
+flutter analyze --no-fatal-infos
 flutter test
 ```
 
-## Building an Android APK
+> **Note:** Local `flutter build apk --release` requires `android/key.properties` with valid signing credentials (or `-PallowDebugSigning=true` for local debug-signed verification). Never commit `key.properties` or `.jks` files.
 
-Build a universal release APK:
-
-```bash
-flutter build apk --release
-```
-
-Build separate APKs for supported CPU architectures:
-
-```bash
-flutter build apk --release --split-per-abi
-```
-
-Generated APK files are located in:
-
-```text
-build/app/outputs/flutter-apk/
-```
+---
 
 ## GitHub Actions
 
-The repository includes a GitHub Actions workflow:
+The workflow at [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) runs on pushes/PRs to `main` and `master`, as well as manual `workflow_dispatch`:
 
-`.github/workflows/build-apk.yml`
+1. Sets up Java `17` and Flutter `3.29.3`.
+2. Bootstraps the Android Gradle wrapper (`gradlew` / `gradle-wrapper.jar`) if absent.
+3. Runs `flutter pub get`, `flutter analyze --no-fatal-infos`, and `flutter test`.
+4. **On `push` / `workflow_dispatch`:**
+   - Verifies that all 4 release signing secrets are present.
+   - Decodes the keystore to `$RUNNER_TEMP/release-keystore.jks` and writes `android/key.properties`.
+   - Builds the universal release APK (`flutter build apk --release`) and split-per-ABI APKs (`flutter build apk --release --split-per-abi`).
+   - Uploads **`ytmusic-app-release-apk`** (`app-release.apk`) and **`ytmusic-app-split-apks`** (`app-*-release.apk`) with **30-day retention**.
+5. **On `pull_request`:**
+   - Skips signing secrets and artifact uploads, running a debug-signed release verification check (`ORG_GRADLE_PROJECT_allowDebugSigning=true`) so PRs never expose credentials.
+6. Removes temporary signing files in an `if: always()` cleanup step.
 
-The workflow is configured to:
+---
 
-1. Set up Java 17.
-2. Install Flutter.
-3. Resolve project dependencies.
-4. Run Flutter analysis.
-5. Execute unit tests.
-6. Build the universal release APK.
-7. Build split-per-ABI APKs.
-8. Upload APK files as downloadable artifacts.
+## Release Signing
 
-To access builds:
+Release APKs for `com.chrisbin95.ytmusic` are signed persistently in CI so future releases can update existing device installations in-place.
 
-1. Open the repository on GitHub.
-2. Navigate to Actions.
-3. Select Build Release APK.
-4. Open a completed workflow run.
-5. Download the APK artifacts.
+### Required GitHub Repository Secrets
 
-A successful workflow run is required before considering the release build verified.
+Configure these 4 secrets in **GitHub → Settings → Secrets and variables → Actions**:
 
-## Storage and Caching
+| Secret Name | Description |
+| :--- | :--- |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `.jks` keystore file |
+| `ANDROID_KEY_ALIAS` | Alias of the signing key inside the keystore |
+| `ANDROID_KEYSTORE_PASSWORD` | Password for the keystore |
+| `ANDROID_KEY_PASSWORD` | Password for the signing key |
 
-The application uses Hive CE for local application data, including:
+### Keystore Generation & Backup
 
-- Liked tracks.
-- Custom playlists.
-- Search history.
-- Application settings.
+Generate a PKCS12 keystore **outside** the repository directory:
 
-Audio caching is managed separately through the application's cache service.
+```bash
+keytool -genkeypair -v -keystore ytmusic-release.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias ytmusic
+```
 
-Cache usage and storage limits are configurable through Settings.
+Base64-encode it (PowerShell) and paste into `ANDROID_KEYSTORE_BASE64`:
 
-## YouTube Integration
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("ytmusic-release.jks")) | Set-Clipboard
+```
 
-The project currently uses two unofficial integration approaches:
+- **Never** commit `.jks`, `.keystore`, `.p12`, or `key.properties` files (all are excluded in `.gitignore`).
+- Back up `ytmusic-release.jks`, the key alias, and both passwords in a secure offline/password-manager backup. Losing the keystore breaks in-place updates for existing installations.
 
-- YouTube Music InnerTube endpoints for music discovery and metadata.
-- youtube_explode_dart for extracting available audio stream information.
+---
 
-These are not official Google or YouTube Data API integrations.
+## Distribution & Installation
 
-Unofficial interfaces may change, become unavailable or be rate-limited without notice.
+- **Distribution channel:** GitHub Releases (with GitHub Actions artifacts for CI builds). **GitHub Packages and Google Play Store are not used.**
+- **Installing an APK:**
+  1. Download the APK from a GitHub Actions workflow run (under **Artifacts**) or a GitHub Release.
+  2. On your Android device, open the `.apk` file and allow **Install unknown apps** for your browser or file manager if prompted.
+- **Updating an existing installation:**
+  - In-place updates require the **same application ID (`com.chrisbin95.ytmusic`)** and the **same release signing certificate**.
+  - Changing the application ID or signing key requires uninstalling the previous version first (which clears local Hive data).
 
-### Important limitations
-
-This project is not affiliated with, endorsed by or sponsored by Google or YouTube.
-
-Users and developers must review and comply with applicable YouTube Terms of Service, copyright requirements and other relevant laws.
-
-In particular, unauthorized audio extraction, local caching, redistribution and background playback may be restricted. This project should not be used to bypass YouTube's access controls, subscriptions or licensing restrictions.
-
-## Android Permissions
-
-The Android configuration includes permissions and services related to:
-
-- Internet connectivity.
-- Foreground media playback.
-- Wake locks.
-- Notification controls.
-
-Actual permission behavior depends on Android version and device configuration.
+---
 
 ## Troubleshooting
 
-**Dependency installation fails**
+- **CI fails at `Verify release signing secrets`:** Ensure all 4 secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`) are set in repository Actions secrets.
+- **`App not installed as package conflicts with an existing package`:** Uninstall any prior build signed with a different key (such as an earlier `com.example.ytmusic_app` or debug-signed build) before installing the release-signed APK.
+- **Which split APK should I install?**
+  - `app-arm64-v8a-release.apk`: Modern 64-bit Android phones/tablets (most devices).
+  - `app-armeabi-v7a-release.apk`: Older 32-bit ARM devices.
+  - `app-x86_64-release.apk`: x86_64 emulators / Chromebooks.
+  - `app-release.apk` (universal): Works on all supported ABIs if unsure.
+- **Playback or search fails:** Check network connectivity; unofficial YouTube interfaces can experience temporary rate-limiting or upstream changes.
 
-```bash
-flutter clean
-flutter pub get
-```
+---
 
-**Static analysis reports errors**
+## Disclaimer
 
-```bash
-flutter analyze
-```
+This is an **unofficial third-party project** and is **not affiliated with, endorsed by, or sponsored by Google or YouTube**.
 
-Resolve the reported issues before attempting a release build.
+- Music discovery and stream extraction rely on unofficial YouTube Music InnerTube endpoints and `youtube_explode_dart` rather than official Google/YouTube Data APIs.
+- YouTube service behavior, availability, and stream formats may change or become unavailable without notice.
+- Users and developers are responsible for reviewing and complying with applicable YouTube Terms of Service, copyright laws, and local regulations.
 
-**APK build fails**
-
-Check Flutter, Java, Android SDK and Gradle compatibility.
-
-**Playback fails**
-
-Check network connectivity and remember that unofficial YouTube interfaces can change independently of this application.
-
-## Development Status
-
-This project is under active development.
-
-Builds, automated tests, playback functionality and Android compatibility are being verified progressively.
-
-Do not treat an APK as production-ready until it has passed the relevant automated and physical-device tests.
-
-## Contributing
-
-Contributions and technical improvements are welcome.
-
-Before submitting changes:
-
-1. Review the existing architecture.
-2. Follow Dart formatting conventions.
-3. Run `flutter analyze`.
-4. Run `flutter test`.
-5. Document changes where appropriate.
+---
 
 ## License
 
-Refer to the repository's license file, if one is provided, for applicable usage and distribution terms.
+Refer to the repository's license file, if provided, for applicable usage and distribution terms.

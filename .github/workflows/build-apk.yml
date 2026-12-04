@@ -51,13 +51,71 @@ jobs:
       - name: Run unit tests
         run: flutter test
 
+      - name: Verify release signing secrets
+        if: github.event_name != 'pull_request'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$ANDROID_KEYSTORE_BASE64" ] && missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -z "$ANDROID_KEY_ALIAS" ] && missing="$missing ANDROID_KEY_ALIAS"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$ANDROID_KEY_PASSWORD" ] && missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing required release signing secrets:$missing"
+            exit 1
+          fi
+
+      - name: Prepare Android release signing
+        if: github.event_name != 'pull_request'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          keystore_path="$RUNNER_TEMP/release-keystore.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$keystore_path"
+          {
+            printf 'storeFile=%s\n' "$keystore_path"
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+          } > android/key.properties
+
       - name: Build release APK
+        if: github.event_name != 'pull_request'
         run: flutter build apk --release
 
       - name: Build split-per-abi APKs
+        if: github.event_name != 'pull_request'
         run: flutter build apk --release --split-per-abi
 
+      - name: Verify signed release APKs
+        if: github.event_name != 'pull_request'
+        run: |
+          sdk_root="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          apksigner="$(find "$sdk_root/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          if [ -z "$apksigner" ]; then
+            echo "::error::apksigner not found under $sdk_root/build-tools"
+            exit 1
+          fi
+          for apk in build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/app-*-release.apk; do
+            echo "Verifying $apk"
+            "$apksigner" verify --print-certs "$apk"
+          done
+
+      - name: Build PR verification APK (debug-signed, not published)
+        if: github.event_name == 'pull_request'
+        env:
+          ORG_GRADLE_PROJECT_allowDebugSigning: 'true'
+        run: flutter build apk --release
+
       - name: Upload universal release APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: ytmusic-app-release-apk
@@ -65,8 +123,14 @@ jobs:
           retention-days: 30
 
       - name: Upload split ABIs release APKs
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: ytmusic-app-split-apks
           path: build/app/outputs/flutter-apk/app-*-release.apk
           retention-days: 30
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release-keystore.jks" android/key.properties

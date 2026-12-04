@@ -4,6 +4,18 @@ plugins {
     id "dev.flutter.flutter-gradle-plugin"
 }
 
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+def hasReleaseSigning = keystorePropertiesFile.exists() &&
+    keystoreProperties.getProperty("storeFile")?.trim() &&
+    keystoreProperties.getProperty("storePassword")?.trim() &&
+    keystoreProperties.getProperty("keyAlias")?.trim() &&
+    keystoreProperties.getProperty("keyPassword")?.trim()
+
 android {
     namespace = "com.chrisbin95.ytmusic"
     compileSdk = 35
@@ -27,15 +39,41 @@ android {
         multiDexEnabled = true
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(keystoreProperties.getProperty("storeFile"))
+                storePassword keystoreProperties.getProperty("storePassword")
+                keyAlias keystoreProperties.getProperty("keyAlias")
+                keyPassword keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // Using debug signing for out-of-the-box CI APK testing;
-            // replace with release keystore for Play Store distribution.
-            signingConfig = signingConfigs.debug
+            signingConfig = hasReleaseSigning
+                ? signingConfigs.release
+                : signingConfigs.debug
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def buildingRelease = taskGraph.allTasks.any { task ->
+        task.name.contains("Release") &&
+            (task.name.startsWith("assemble") ||
+                task.name.startsWith("package") ||
+                task.name.startsWith("bundle"))
+    }
+    if (buildingRelease && !hasReleaseSigning && !project.hasProperty("allowDebugSigning")) {
+        throw new GradleException(
+            "Release signing credentials are missing. Provide android/key.properties " +
+            "with storeFile, storePassword, keyAlias, and keyPassword."
+        )
     }
 }
 
