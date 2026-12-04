@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.ytmusic_app"
+    namespace = "com.chrisbin95.ytmusic"
     compileSdk = 35
     ndkVersion = flutter.ndkVersion
 
@@ -19,7 +19,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.ytmusic_app"
+        applicationId = "com.chrisbin95.ytmusic"
         minSdk = 24
         targetSdk = 35
         versionCode = flutter.versionCode

@@ -1,4 +1,4 @@
-package com.example.ytmusic_app
+package com.chrisbin95.ytmusic
 
 import com.ryanheise.audioservice.AudioServiceActivity
 

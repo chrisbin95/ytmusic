@@ -28,7 +28,7 @@ Future<void> main() async {
       storage: storageService,
     ),
     config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.example.ytmusic_app.channel.audio',
+      androidNotificationChannelId: 'com.chrisbin95.ytmusic.channel.audio',
       androidNotificationChannelName: 'YT Music Playback',
       androidNotificationOngoing: true,
       androidStopForegroundOnPause: true,
