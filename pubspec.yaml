@@ -23,7 +23,7 @@ dependencies:
 
   # Fast local persistence
   hive_ce: ^2.23.3
-  hive_ce_flutter: ^2.6.0
+  hive_ce_flutter: ^2.3.4
   path_provider: ^2.1.5
   path: ^1.9.1
 
