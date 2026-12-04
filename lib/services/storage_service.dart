@@ -6,7 +6,7 @@ import '../models/track.dart';
 /// Persistent local storage backed by Hive CE for liked tracks, playlists,
 /// search history, and app preferences.
 class StorageService {
-  StorageService._();
+  StorageService();
 
   static const String _likedBoxName = 'liked_tracks';
   static const String _playlistsBoxName = 'playlists';
@@ -17,17 +17,20 @@ class StorageService {
   static const String _keyRadioAutoQueue = 'radio_auto_queue';
   static const String _keyHighQualityAudio = 'high_quality_audio';
 
-  static late Box<dynamic> _likedBox;
-  static late Box<dynamic> _playlistsBox;
-  static late Box<dynamic> _historyBox;
-  static late Box<dynamic> _settingsBox;
+  late Box<dynamic> _likedBox;
+  late Box<dynamic> _playlistsBox;
+  late Box<dynamic> _historyBox;
+  late Box<dynamic> _settingsBox;
+  bool _initialized = false;
 
-  static Future<void> init() async {
+  Future<void> init() async {
+    if (_initialized) return;
     await Hive.initFlutter();
     _likedBox = await Hive.openBox<dynamic>(_likedBoxName);
     _playlistsBox = await Hive.openBox<dynamic>(_playlistsBoxName);
     _historyBox = await Hive.openBox<dynamic>(_historyBoxName);
     _settingsBox = await Hive.openBox<dynamic>(_settingsBoxName);
+    _initialized = true;
   }
 
   // ---------------------------------------------------------------------------

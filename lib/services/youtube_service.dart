@@ -23,11 +23,14 @@ class _CachedStreamUrl {
 /// audio stream extraction, automatic URL expiry tracking, and fallback search.
 class YouTubeService {
   YouTubeService({
+    required StorageService storage,
     YoutubeExplode? yt,
     InnerTubeService? innerTube,
-  })  : _yt = yt ?? YoutubeExplode(),
+  })  : _storage = storage,
+        _yt = yt ?? YoutubeExplode(),
         _innerTube = innerTube ?? InnerTubeService();
 
+  final StorageService _storage;
   final YoutubeExplode _yt;
   final InnerTubeService _innerTube;
 
@@ -94,7 +97,7 @@ class YouTubeService {
             },
           )
           .toList();
-      return compute(_normalizeExplodeVideos, rawPayload);
+      return await compute(_normalizeExplodeVideos, rawPayload);
     } catch (_) {
       return const <Track>[];
     }
@@ -139,7 +142,7 @@ class YouTubeService {
       (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
     );
 
-    final highQuality = StorageService.highQualityAudio;
+    final highQuality = _storage.highQualityAudio;
     final selected = highQuality
         ? audioStreams.last
         : audioStreams[audioStreams.length ~/ 2];

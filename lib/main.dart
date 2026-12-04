@@ -18,11 +18,15 @@ Future<void> main() async {
     DeviceOrientation.portraitDown,
   ]);
 
-  await StorageService.init();
+  final storageService = StorageService();
+  await storageService.init();
 
-  final youtubeService = YouTubeService();
+  final youtubeService = YouTubeService(storage: storageService);
   final audioHandler = await AudioService.init(
-    builder: () => YTMusicAudioHandler(youtubeService: youtubeService),
+    builder: () => YTMusicAudioHandler(
+      youtubeService: youtubeService,
+      storage: storageService,
+    ),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.example.ytmusic_app.channel.audio',
       androidNotificationChannelName: 'YT Music Playback',
@@ -34,6 +38,7 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        storageServiceProvider.overrideWithValue(storageService),
         youtubeServiceProvider.overrideWithValue(youtubeService),
         audioHandlerProvider.overrideWithValue(audioHandler),
       ],

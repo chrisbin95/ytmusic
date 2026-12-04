@@ -18,8 +18,14 @@ import '../services/youtube_service.dart';
 // Core Service Providers
 // =============================================================================
 
+final storageServiceProvider = Provider<StorageService>((ref) {
+  throw UnimplementedError(
+    'storageServiceProvider must be overridden in ProviderScope',
+  );
+});
+
 final youtubeServiceProvider = Provider<YouTubeService>((ref) {
-  final service = YouTubeService();
+  final service = YouTubeService(storage: ref.watch(storageServiceProvider));
   ref.onDispose(service.dispose);
   return service;
 });
@@ -115,11 +121,12 @@ final dynamicPaletteProvider =
 
 class LikedTracksNotifier extends Notifier<List<Track>> {
   @override
-  List<Track> build() => StorageService.getLikedTracks();
+  List<Track> build() => ref.watch(storageServiceProvider).getLikedTracks();
 
   Future<void> toggleLike(Track track) async {
-    await StorageService.toggleLikeTrack(track);
-    state = StorageService.getLikedTracks();
+    final storage = ref.read(storageServiceProvider);
+    await storage.toggleLikeTrack(track);
+    state = storage.getLikedTracks();
   }
 
   bool isLiked(String trackId) => state.any((t) => t.id == trackId);
@@ -130,9 +137,10 @@ final likedTracksProvider =
 
 class PlaylistsNotifier extends Notifier<List<LocalPlaylist>> {
   @override
-  List<LocalPlaylist> build() => StorageService.getPlaylists();
+  List<LocalPlaylist> build() => ref.watch(storageServiceProvider).getPlaylists();
 
   Future<LocalPlaylist> createPlaylist(String name) async {
+    final storage = ref.read(storageServiceProvider);
     final now = DateTime.now();
     final playlist = LocalPlaylist(
       id: 'pl_${now.microsecondsSinceEpoch}',
@@ -141,8 +149,8 @@ class PlaylistsNotifier extends Notifier<List<LocalPlaylist>> {
       createdAt: now,
       updatedAt: now,
     );
-    await StorageService.savePlaylist(playlist);
-    state = StorageService.getPlaylists();
+    await storage.savePlaylist(playlist);
+    state = storage.getPlaylists();
     return playlist;
   }
 
@@ -157,8 +165,9 @@ class PlaylistsNotifier extends Notifier<List<LocalPlaylist>> {
       tracks: <Track>[...existing.tracks, track],
       updatedAt: DateTime.now(),
     );
-    await StorageService.savePlaylist(updated);
-    state = StorageService.getPlaylists();
+    final storage = ref.read(storageServiceProvider);
+    await storage.savePlaylist(updated);
+    state = storage.getPlaylists();
   }
 
   Future<void> removeTrackFromPlaylist(
@@ -173,13 +182,15 @@ class PlaylistsNotifier extends Notifier<List<LocalPlaylist>> {
       tracks: existing.tracks.where((t) => t.id != trackId).toList(),
       updatedAt: DateTime.now(),
     );
-    await StorageService.savePlaylist(updated);
-    state = StorageService.getPlaylists();
+    final storage = ref.read(storageServiceProvider);
+    await storage.savePlaylist(updated);
+    state = storage.getPlaylists();
   }
 
   Future<void> deletePlaylist(String playlistId) async {
-    await StorageService.deletePlaylist(playlistId);
-    state = StorageService.getPlaylists();
+    final storage = ref.read(storageServiceProvider);
+    await storage.deletePlaylist(playlistId);
+    state = storage.getPlaylists();
   }
 }
 
@@ -194,20 +205,22 @@ final playlistsProvider =
 
 class SearchHistoryNotifier extends Notifier<List<String>> {
   @override
-  List<String> build() => StorageService.getSearchHistory();
+  List<String> build() => ref.watch(storageServiceProvider).getSearchHistory();
 
   Future<void> add(String query) async {
-    await StorageService.addSearchQuery(query);
-    state = StorageService.getSearchHistory();
+    final storage = ref.read(storageServiceProvider);
+    await storage.addSearchQuery(query);
+    state = storage.getSearchHistory();
   }
 
   Future<void> remove(String query) async {
-    await StorageService.removeSearchQuery(query);
-    state = StorageService.getSearchHistory();
+    final storage = ref.read(storageServiceProvider);
+    await storage.removeSearchQuery(query);
+    state = storage.getSearchHistory();
   }
 
   Future<void> clear() async {
-    await StorageService.clearSearchHistory();
+    await ref.read(storageServiceProvider).clearSearchHistory();
     state = const <String>[];
   }
 }
@@ -370,12 +383,13 @@ class SettingsState {
 class SettingsNotifier extends Notifier<SettingsState> {
   @override
   SettingsState build() {
+    final storage = ref.watch(storageServiceProvider);
     Future<void>.microtask(refreshCacheSize);
     return SettingsState(
       cacheSizeBytes: 0,
-      cacheLimitMb: StorageService.cacheLimitMb,
-      radioAutoQueue: StorageService.radioAutoQueue,
-      highQualityAudio: StorageService.highQualityAudio,
+      cacheLimitMb: storage.cacheLimitMb,
+      radioAutoQueue: storage.radioAutoQueue,
+      highQualityAudio: storage.highQualityAudio,
     );
   }
 
@@ -392,7 +406,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setCacheLimitMb(int mb) async {
-    await StorageService.setCacheLimitMb(mb);
+    await ref.read(storageServiceProvider).setCacheLimitMb(mb);
     state = state.copyWith(cacheLimitMb: mb);
     final activeId = ref.read(audioHandlerProvider).currentTrack?.id;
     await AudioCacheManager.enforceLimit(
@@ -408,7 +422,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
   }
 
   Future<void> setHighQualityAudio(bool enabled) async {
-    await StorageService.setHighQualityAudio(enabled);
+    await ref.read(storageServiceProvider).setHighQualityAudio(enabled);
     state = state.copyWith(highQualityAudio: enabled);
   }
 }

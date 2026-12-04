@@ -15,19 +15,24 @@ import 'youtube_service.dart';
 /// lock-screen media controls.
 class YTMusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
-  YTMusicAudioHandler({required YouTubeService youtubeService})
-      : _yt = youtubeService {
+  YTMusicAudioHandler({
+    required YouTubeService youtubeService,
+    required StorageService storage,
+  })  : _yt = youtubeService,
+        _storage = storage,
+        _radioEnabled = storage.radioAutoQueue {
     _init();
   }
 
   final YouTubeService _yt;
+  final StorageService _storage;
   final AudioPlayer _player = AudioPlayer();
 
   final List<Track> _queueTracks = <Track>[];
   int _currentIndex = -1;
   bool _shuffleEnabled = false;
   AudioServiceRepeatMode _repeatMode = AudioServiceRepeatMode.none;
-  bool _radioEnabled = StorageService.radioAutoQueue;
+  bool _radioEnabled;
   bool _isFetchingRadio = false;
   bool _isRecovering = false;
   int _retryCount = 0;
@@ -119,7 +124,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Future<void> startRadioFromTrack(Track seedTrack) async {
     _radioEnabled = true;
     _radioEnabledController.add(true);
-    await StorageService.setRadioAutoQueue(true);
+    await _storage.setRadioAutoQueue(true);
 
     _queueTracks
       ..clear()
@@ -172,7 +177,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Future<void> setRadioEnabled(bool enabled) async {
     _radioEnabled = enabled;
     _radioEnabledController.add(enabled);
-    await StorageService.setRadioAutoQueue(enabled);
+    await _storage.setRadioAutoQueue(enabled);
 
     final track = currentTrack;
     if (enabled &&
@@ -321,7 +326,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
       _prebufferUpcoming();
       unawaited(
         AudioCacheManager.enforceLimit(
-          limitMb: StorageService.cacheLimitMb,
+          limitMb: _storage.cacheLimitMb,
           activeTrackId: track.id,
         ),
       );
