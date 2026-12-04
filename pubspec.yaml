@@ -1,0 +1,40 @@
+name: ytmusic_app
+description: High-performance, zero-jitter Android music player powered by YouTube Music data and streams.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  flutter_riverpod: ^2.6.1
+
+  # Audio playback & background media session
+  just_audio: ^0.9.46
+  audio_service: ^0.18.18
+
+  # YouTube Music stream & metadata extraction
+  youtube_explode_dart: ^3.1.0
+  http: ^1.3.0
+
+  # Fast local persistence
+  hive_ce: ^2.23.3
+  hive_ce_flutter: ^2.6.0
+  path_provider: ^2.1.5
+  path: ^1.9.1
+
+  # UI, theming & image caching
+  cached_network_image: ^3.4.1
+  palette_generator_plus: ^1.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

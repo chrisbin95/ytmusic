@@ -1,0 +1,417 @@
+import 'dart:async';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:palette_generator_plus/palette_generator_plus.dart';
+
+import '../models/playlist.dart';
+import '../models/search_result.dart';
+import '../models/track.dart';
+import '../services/audio_handler.dart';
+import '../services/cache_manager.dart';
+import '../services/storage_service.dart';
+import '../services/youtube_service.dart';
+
+// =============================================================================
+// Core Service Providers
+// =============================================================================
+
+final youtubeServiceProvider = Provider<YouTubeService>((ref) {
+  final service = YouTubeService();
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+final audioHandlerProvider = Provider<YTMusicAudioHandler>((ref) {
+  throw UnimplementedError(
+    'audioHandlerProvider must be overridden in ProviderScope',
+  );
+});
+
+// =============================================================================
+// Reactive Playback Streams
+// =============================================================================
+
+final playbackStateProvider = StreamProvider<PlaybackState>((ref) {
+  return ref.watch(audioHandlerProvider).playbackState;
+});
+
+final currentTrackProvider = StreamProvider<Track?>((ref) {
+  return ref
+      .watch(audioHandlerProvider)
+      .mediaItem
+      .map((item) => item == null ? null : Track.fromMediaItem(item));
+});
+
+final queueProvider = StreamProvider<List<Track>>((ref) {
+  return ref
+      .watch(audioHandlerProvider)
+      .queue
+      .map((items) => items.map(Track.fromMediaItem).toList());
+});
+
+final positionProvider = StreamProvider<Duration>((ref) {
+  return ref.watch(audioHandlerProvider).positionStream;
+});
+
+final bufferedPositionProvider = StreamProvider<Duration>((ref) {
+  return ref.watch(audioHandlerProvider).bufferedPositionStream;
+});
+
+final durationProvider = StreamProvider<Duration?>((ref) {
+  return ref.watch(audioHandlerProvider).durationStream;
+});
+
+final shuffleModeProvider = StreamProvider<bool>((ref) async* {
+  final handler = ref.watch(audioHandlerProvider);
+  yield handler.shuffleEnabled;
+  yield* handler.shuffleEnabledStream;
+});
+
+final repeatModeProvider = StreamProvider<AudioServiceRepeatMode>((ref) async* {
+  final handler = ref.watch(audioHandlerProvider);
+  yield handler.repeatMode;
+  yield* handler.repeatModeStream;
+});
+
+final radioEnabledProvider = StreamProvider<bool>((ref) async* {
+  final handler = ref.watch(audioHandlerProvider);
+  yield handler.radioEnabled;
+  yield* handler.radioEnabledStream;
+});
+
+final playbackErrorProvider = StreamProvider<String>((ref) {
+  return ref.watch(audioHandlerProvider).errorStream;
+});
+
+// =============================================================================
+// Dynamic Album-Art Color Extraction
+// =============================================================================
+
+final dynamicPaletteProvider =
+    FutureProvider.family<Color, String?>((ref, imageUrl) async {
+  const fallback = Color(0xFF1E1E2C);
+  if (imageUrl == null || imageUrl.isEmpty) return fallback;
+
+  try {
+    final generator = await PaletteGenerator.fromImageProvider(
+      CachedNetworkImageProvider(imageUrl),
+      maximumColorCount: 16,
+    );
+    return generator.darkVibrantColor?.color ??
+        generator.vibrantColor?.color ??
+        generator.dominantColor?.color ??
+        fallback;
+  } catch (_) {
+    return fallback;
+  }
+});
+
+// =============================================================================
+// Liked Tracks & Local Playlists
+// =============================================================================
+
+class LikedTracksNotifier extends Notifier<List<Track>> {
+  @override
+  List<Track> build() => StorageService.getLikedTracks();
+
+  Future<void> toggleLike(Track track) async {
+    await StorageService.toggleLikeTrack(track);
+    state = StorageService.getLikedTracks();
+  }
+
+  bool isLiked(String trackId) => state.any((t) => t.id == trackId);
+}
+
+final likedTracksProvider =
+    NotifierProvider<LikedTracksNotifier, List<Track>>(LikedTracksNotifier.new);
+
+class PlaylistsNotifier extends Notifier<List<LocalPlaylist>> {
+  @override
+  List<LocalPlaylist> build() => StorageService.getPlaylists();
+
+  Future<LocalPlaylist> createPlaylist(String name) async {
+    final now = DateTime.now();
+    final playlist = LocalPlaylist(
+      id: 'pl_${now.microsecondsSinceEpoch}',
+      name: name.trim().isEmpty ? 'My Playlist' : name.trim(),
+      tracks: const <Track>[],
+      createdAt: now,
+      updatedAt: now,
+    );
+    await StorageService.savePlaylist(playlist);
+    state = StorageService.getPlaylists();
+    return playlist;
+  }
+
+  Future<void> addTrackToPlaylist(String playlistId, Track track) async {
+    final idx = state.indexWhere((p) => p.id == playlistId);
+    if (idx < 0) return;
+
+    final existing = state[idx];
+    if (existing.tracks.any((t) => t.id == track.id)) return;
+
+    final updated = existing.copyWith(
+      tracks: <Track>[...existing.tracks, track],
+      updatedAt: DateTime.now(),
+    );
+    await StorageService.savePlaylist(updated);
+    state = StorageService.getPlaylists();
+  }
+
+  Future<void> removeTrackFromPlaylist(
+    String playlistId,
+    String trackId,
+  ) async {
+    final idx = state.indexWhere((p) => p.id == playlistId);
+    if (idx < 0) return;
+
+    final existing = state[idx];
+    final updated = existing.copyWith(
+      tracks: existing.tracks.where((t) => t.id != trackId).toList(),
+      updatedAt: DateTime.now(),
+    );
+    await StorageService.savePlaylist(updated);
+    state = StorageService.getPlaylists();
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    await StorageService.deletePlaylist(playlistId);
+    state = StorageService.getPlaylists();
+  }
+}
+
+final playlistsProvider =
+    NotifierProvider<PlaylistsNotifier, List<LocalPlaylist>>(
+  PlaylistsNotifier.new,
+);
+
+// =============================================================================
+// Search History & Debounced Search
+// =============================================================================
+
+class SearchHistoryNotifier extends Notifier<List<String>> {
+  @override
+  List<String> build() => StorageService.getSearchHistory();
+
+  Future<void> add(String query) async {
+    await StorageService.addSearchQuery(query);
+    state = StorageService.getSearchHistory();
+  }
+
+  Future<void> remove(String query) async {
+    await StorageService.removeSearchQuery(query);
+    state = StorageService.getSearchHistory();
+  }
+
+  Future<void> clear() async {
+    await StorageService.clearSearchHistory();
+    state = const <String>[];
+  }
+}
+
+final searchHistoryProvider =
+    NotifierProvider<SearchHistoryNotifier, List<String>>(
+  SearchHistoryNotifier.new,
+);
+
+class SearchState {
+  const SearchState({
+    this.query = '',
+    this.category = SearchCategory.all,
+    this.results = const SearchResults(),
+    this.isLoading = false,
+    this.errorMessage,
+  });
+
+  final String query;
+  final SearchCategory category;
+  final SearchResults results;
+  final bool isLoading;
+  final String? errorMessage;
+
+  SearchState copyWith({
+    String? query,
+    SearchCategory? category,
+    SearchResults? results,
+    bool? isLoading,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return SearchState(
+      query: query ?? this.query,
+      category: category ?? this.category,
+      results: results ?? this.results,
+      isLoading: isLoading ?? this.isLoading,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class SearchNotifier extends Notifier<SearchState> {
+  Timer? _debounce;
+  int _requestId = 0;
+
+  @override
+  SearchState build() {
+    ref.onDispose(() => _debounce?.cancel());
+    return const SearchState();
+  }
+
+  void onQueryChanged(String query) {
+    _debounce?.cancel();
+    final trimmed = query.trim();
+
+    if (trimmed.isEmpty) {
+      _requestId++;
+      state = state.copyWith(
+        query: '',
+        results: const SearchResults(),
+        isLoading: false,
+        clearError: true,
+      );
+      return;
+    }
+
+    state = state.copyWith(query: query, isLoading: true, clearError: true);
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _executeSearch(trimmed, state.category, saveHistory: false);
+    });
+  }
+
+  Future<void> submitSearch(String query) async {
+    _debounce?.cancel();
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+
+    state = state.copyWith(query: query, isLoading: true, clearError: true);
+    await _executeSearch(trimmed, state.category, saveHistory: true);
+  }
+
+  Future<void> setCategory(SearchCategory category) async {
+    if (state.category == category) return;
+    state = state.copyWith(category: category);
+    if (state.query.trim().isNotEmpty) {
+      state = state.copyWith(isLoading: true, clearError: true);
+      await _executeSearch(state.query.trim(), category, saveHistory: false);
+    }
+  }
+
+  Future<void> _executeSearch(
+    String query,
+    SearchCategory category, {
+    required bool saveHistory,
+  }) async {
+    final requestId = ++_requestId;
+    try {
+      if (saveHistory) {
+        await ref.read(searchHistoryProvider.notifier).add(query);
+      }
+      final results = await ref
+          .read(youtubeServiceProvider)
+          .search(query, category: category);
+      if (requestId != _requestId) return;
+      state = state.copyWith(
+        results: results,
+        isLoading: false,
+        clearError: true,
+      );
+    } catch (e) {
+      if (requestId != _requestId) return;
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: 'Search failed. Check your connection and try again.',
+      );
+    }
+  }
+}
+
+final searchControllerProvider =
+    NotifierProvider<SearchNotifier, SearchState>(SearchNotifier.new);
+
+// =============================================================================
+// Settings & Temporary Cache Management
+// =============================================================================
+
+class SettingsState {
+  const SettingsState({
+    required this.cacheSizeBytes,
+    required this.cacheLimitMb,
+    required this.radioAutoQueue,
+    required this.highQualityAudio,
+    this.isClearing = false,
+  });
+
+  final int cacheSizeBytes;
+  final int cacheLimitMb;
+  final bool radioAutoQueue;
+  final bool highQualityAudio;
+  final bool isClearing;
+
+  SettingsState copyWith({
+    int? cacheSizeBytes,
+    int? cacheLimitMb,
+    bool? radioAutoQueue,
+    bool? highQualityAudio,
+    bool? isClearing,
+  }) {
+    return SettingsState(
+      cacheSizeBytes: cacheSizeBytes ?? this.cacheSizeBytes,
+      cacheLimitMb: cacheLimitMb ?? this.cacheLimitMb,
+      radioAutoQueue: radioAutoQueue ?? this.radioAutoQueue,
+      highQualityAudio: highQualityAudio ?? this.highQualityAudio,
+      isClearing: isClearing ?? this.isClearing,
+    );
+  }
+}
+
+class SettingsNotifier extends Notifier<SettingsState> {
+  @override
+  SettingsState build() {
+    Future<void>.microtask(refreshCacheSize);
+    return SettingsState(
+      cacheSizeBytes: 0,
+      cacheLimitMb: StorageService.cacheLimitMb,
+      radioAutoQueue: StorageService.radioAutoQueue,
+      highQualityAudio: StorageService.highQualityAudio,
+    );
+  }
+
+  Future<void> refreshCacheSize() async {
+    final bytes = await AudioCacheManager.getCacheSizeBytes();
+    state = state.copyWith(cacheSizeBytes: bytes);
+  }
+
+  Future<void> clearCache() async {
+    state = state.copyWith(isClearing: true);
+    await AudioCacheManager.clearCache();
+    final bytes = await AudioCacheManager.getCacheSizeBytes();
+    state = state.copyWith(cacheSizeBytes: bytes, isClearing: false);
+  }
+
+  Future<void> setCacheLimitMb(int mb) async {
+    await StorageService.setCacheLimitMb(mb);
+    state = state.copyWith(cacheLimitMb: mb);
+    final activeId = ref.read(audioHandlerProvider).currentTrack?.id;
+    await AudioCacheManager.enforceLimit(
+      limitMb: mb,
+      activeTrackId: activeId,
+    );
+    await refreshCacheSize();
+  }
+
+  Future<void> setRadioAutoQueue(bool enabled) async {
+    await ref.read(audioHandlerProvider).setRadioEnabled(enabled);
+    state = state.copyWith(radioAutoQueue: enabled);
+  }
+
+  Future<void> setHighQualityAudio(bool enabled) async {
+    await StorageService.setHighQualityAudio(enabled);
+    state = state.copyWith(highQualityAudio: enabled);
+  }
+}
+
+final settingsProvider =
+    NotifierProvider<SettingsNotifier, SettingsState>(SettingsNotifier.new);
