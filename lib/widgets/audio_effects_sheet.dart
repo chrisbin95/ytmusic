@@ -115,15 +115,23 @@ class _AudioEffectsSheetState extends ConsumerState<_AudioEffectsSheet> {
                 children: YTMusicAudioHandler.eqPresets.keys.map((preset) {
                   final selected = settings.eqPreset == preset;
                   return ChoiceChip(
-                    label: Text(preset),
+                    label: Text(
+                      preset,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
                     selected: selected,
+                    showCheckmark: false,
                     onSelected: settings.eqEnabled
                         ? (_) async {
                             await notifier.setEqPreset(preset);
                             await _loadEqParameters();
                           }
                         : null,
-                    selectedColor: AppTheme.accent.withValues(alpha: 0.3),
+                    selectedColor: AppTheme.accent.withValues(alpha: 0.35),
                     backgroundColor: AppTheme.surfaceElevated,
                   );
                 }).toList(),

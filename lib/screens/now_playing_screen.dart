@@ -139,21 +139,10 @@ class NowPlayingScreen extends ConsumerWidget {
                   const Spacer(flex: 1),
                   _ArtworkCard(artworkUrl: track.artworkUrl),
                   const SizedBox(height: 14),
-                  if (playbackStatus != null)
+                  if (playbackStatus != null && !isActuallyPlaying)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        playbackStatus,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: playbackStatus.startsWith('Error')
-                              ? Colors.redAccent
-                              : AppTheme.accentBright,
-                        ),
-                      ),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _PlaybackStatusBadge(status: playbackStatus),
                     ),
                   AudioVisualizer(
                     isPlaying: isActuallyPlaying,
@@ -197,16 +186,9 @@ class NowPlayingScreen extends ConsumerWidget {
                       Container(
                         width: 72,
                         height: 72,
-                        decoration: BoxDecoration(
+                        decoration: const BoxDecoration(
                           shape: BoxShape.circle,
                           gradient: AppTheme.emeraldGlowGradient,
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppTheme.accent.withValues(alpha: 0.45),
-                              blurRadius: 20,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
                         ),
                         child: IconButton(
                           onPressed: isPlaying ? handler.pause : handler.play,
@@ -216,7 +198,7 @@ class NowPlayingScreen extends ConsumerWidget {
                                   height: 28,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 3,
-                                    color: Colors.black,
+                                    color: Colors.white,
                                   ),
                                 )
                               : Icon(
@@ -224,7 +206,7 @@ class NowPlayingScreen extends ConsumerWidget {
                                       ? Icons.pause_rounded
                                       : Icons.play_arrow_rounded,
                                   size: 40,
-                                  color: Colors.black,
+                                  color: Colors.white,
                                 ),
                         ),
                       ),
@@ -363,7 +345,7 @@ class _TabPill extends StatelessWidget {
             Icon(
               icon,
               size: 16,
-              color: active ? Colors.black : Colors.white70,
+              color: active ? Colors.white : Colors.white70,
             ),
             const SizedBox(width: 6),
             Text(
@@ -371,11 +353,62 @@ class _TabPill extends StatelessWidget {
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                color: active ? Colors.black : Colors.white,
+                color: Colors.white,
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PlaybackStatusBadge extends StatelessWidget {
+  const _PlaybackStatusBadge({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final isError = status.startsWith('Error');
+    final IconData icon;
+    if (isError) {
+      icon = Icons.error_outline_rounded;
+    } else if (status.contains('Buffering')) {
+      icon = Icons.downloading_rounded;
+    } else if (status.contains('Connecting')) {
+      icon = Icons.wifi_tethering_rounded;
+    } else {
+      icon = Icons.graphic_eq_rounded;
+    }
+
+    final color = isError ? Colors.redAccent : AppTheme.accentBright;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: isError ? Colors.redAccent : Colors.white,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -251,8 +251,8 @@ class YouTubeService {
         () => _yt.videos.streams.getManifest(
           videoId,
           ytClients: <YoutubeApiClient>[
+            YoutubeApiClient.ios,
             YoutubeApiClient.androidVr,
-            YoutubeApiClient.safari,
           ],
         ),
       );
@@ -262,9 +262,11 @@ class YouTubeService {
       );
     }
 
-    final allAudio = manifest.audioOnly.toList();
+    final allAudio = manifest.audioOnly
+        .where((s) => !s.url.path.endsWith('.m3u8'))
+        .toList();
     if (allAudio.isEmpty) {
-      throw Exception('No audio-only streams available for $videoId');
+      throw Exception('No progressive audio streams available for $videoId');
     }
 
     // Prefer MP4/AAC streams for universal Android ExoPlayer & Bluetooth compatibility.

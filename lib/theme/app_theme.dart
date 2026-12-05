@@ -38,7 +38,7 @@ class AppTheme {
       primary: accent,
       secondary: accentBright,
       surface: surface,
-      onPrimary: Colors.black,
+      onPrimary: textPrimary,
       onSurface: textPrimary,
       surfaceContainerHighest: surfaceElevated,
     );
@@ -73,7 +73,7 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: accent,
-          foregroundColor: Colors.black,
+          foregroundColor: textPrimary,
           textStyle: const TextStyle(fontWeight: FontWeight.w700),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),

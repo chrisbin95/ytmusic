@@ -452,12 +452,6 @@ class YTMusicAudioHandler extends BaseAudioHandler
   // Internal Stream Loading, Caching, Pre-buffering & Recovery
   // ---------------------------------------------------------------------------
 
-  static const Map<String, String> _streamHeaders = <String, String>{
-    'User-Agent':
-        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-  };
-
   Future<void> _loadAndPlayCurrent({
     bool forceRefresh = false,
     bool useDownloadFallback = false,
@@ -495,20 +489,18 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
         if (useDownloadFallback) {
           _statusController.add('Buffering audio stream...');
-          await _yt.downloadStreamToFile(resolved.streamInfo, cacheFile);
+          await _yt
+              .downloadStreamToFile(resolved.streamInfo, cacheFile)
+              .timeout(const Duration(seconds: 25));
           if (generation != _loadGeneration) return;
           source = AudioSource.file(cacheFile.path);
         } else {
           _statusController.add('Connecting...');
-          source = AudioSource.uri(
-            resolved.url,
-            headers: _streamHeaders,
-          );
+          // Do not override User-Agent so ExoPlayer matches the resolved URL cleanly.
+          source = AudioSource.uri(resolved.url);
         }
       }
 
-      final session = await AudioSession.instance;
-      await session.setActive(true);
       await _player.setVolume(1.0);
 
       await _player
@@ -516,7 +508,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
             source,
             initialPosition: resumePosition ?? Duration.zero,
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 10));
       if (generation != _loadGeneration) return;
 
       _statusController.add(null);

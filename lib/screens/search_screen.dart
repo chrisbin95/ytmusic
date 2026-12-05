@@ -56,7 +56,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
               child: const Icon(
                 Icons.graphic_eq_rounded,
-                color: Colors.black,
+                color: Colors.white,
                 size: 20,
               ),
             ),
@@ -110,10 +110,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   return Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text(category.label),
+                      label: Text(
+                        category.label,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
                       selected: selected,
+                      showCheckmark: false,
                       onSelected: (_) => notifier.setCategory(category),
-                      selectedColor: AppTheme.accent.withValues(alpha: 0.28),
+                      selectedColor: AppTheme.accent.withValues(alpha: 0.35),
                       backgroundColor: AppTheme.surface,
                       side: BorderSide(
                         color: selected ? AppTheme.accentBright : Colors.white12,
