@@ -94,6 +94,10 @@ final playbackErrorProvider = StreamProvider<String>((ref) {
   return ref.watch(audioHandlerProvider).errorStream;
 });
 
+final playbackStatusProvider = StreamProvider<String?>((ref) {
+  return ref.watch(audioHandlerProvider).statusStream;
+});
+
 final sleepTimerProvider = StreamProvider<Duration?>((ref) async* {
   final handler = ref.watch(audioHandlerProvider);
   yield handler.sleepRemaining;

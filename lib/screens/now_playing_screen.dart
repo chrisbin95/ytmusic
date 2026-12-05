@@ -48,6 +48,9 @@ class NowPlayingScreen extends ConsumerWidget {
         ref.watch(repeatModeProvider).valueOrNull ?? AudioServiceRepeatMode.none;
     final radioEnabled = ref.watch(radioEnabledProvider).valueOrNull ?? true;
     final sleepRemaining = ref.watch(sleepTimerProvider).valueOrNull;
+    final playbackStatus = ref.watch(playbackStatusProvider).valueOrNull;
+    final position =
+        ref.watch(positionProvider).valueOrNull ?? Duration.zero;
     final speed = ref.watch(settingsProvider.select((s) => s.speed));
     final isLiked = ref.watch(
       likedTracksProvider.select((list) => list.any((t) => t.id == track.id)),
@@ -55,6 +58,9 @@ class NowPlayingScreen extends ConsumerWidget {
 
     final handler = ref.read(audioHandlerProvider);
     final hasSleepTimer = sleepRemaining != null || handler.sleepAtEndOfTrack;
+    final isActuallyPlaying = isPlaying &&
+        processingState == AudioProcessingState.ready &&
+        position > Duration.zero;
 
     return GestureDetector(
       onVerticalDragEnd: (details) {
@@ -132,9 +138,25 @@ class NowPlayingScreen extends ConsumerWidget {
                 children: [
                   const Spacer(flex: 1),
                   _ArtworkCard(artworkUrl: track.artworkUrl),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
+                  if (playbackStatus != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text(
+                        playbackStatus,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: playbackStatus.startsWith('Error')
+                              ? Colors.redAccent
+                              : AppTheme.accentBright,
+                        ),
+                      ),
+                    ),
                   AudioVisualizer(
-                    isPlaying: isPlaying && !isBuffering,
+                    isPlaying: isActuallyPlaying,
                     speed: speed,
                     barCount: 28,
                     height: 30,
@@ -233,88 +255,58 @@ class NowPlayingScreen extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 18),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        FilterChip(
-                          selected: radioEnabled,
-                          onSelected: (value) async {
-                            await handler.setRadioEnabled(value);
-                            if (value && context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Radio mode active — queuing related tracks',
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(28),
+                      border: Border.all(
+                        color: AppTheme.accent.withValues(alpha: 0.22),
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _TabPill(
+                            icon: Icons.radio_rounded,
+                            label: radioEnabled ? 'Radio On' : 'Radio',
+                            active: radioEnabled,
+                            onTap: () async {
+                              final next = !radioEnabled;
+                              await handler.setRadioEnabled(next);
+                              if (next && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Radio mode active — queuing related tracks',
+                                    ),
                                   ),
-                                ),
-                              );
-                            }
-                          },
-                          avatar: Icon(
-                            Icons.radio_rounded,
-                            size: 18,
-                            color: radioEnabled
-                                ? AppTheme.accentBright
-                                : Colors.white70,
+                                );
+                              }
+                            },
                           ),
-                          label: Text(radioEnabled ? 'Radio On' : 'Radio'),
-                          selectedColor: AppTheme.accent.withValues(alpha: 0.28),
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          side: BorderSide(
-                            color: radioEnabled
-                                ? AppTheme.accent
-                                : Colors.white12,
+                          _TabPill(
+                            icon: Icons.queue_music_rounded,
+                            label: 'Up Next',
+                            onTap: () => _showQueueSheet(context),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        ActionChip(
-                          avatar: const Icon(
-                            Icons.queue_music_rounded,
-                            size: 18,
-                            color: Colors.white70,
+                          _TabPill(
+                            icon: Icons.graphic_eq_rounded,
+                            label: 'EQ & Pitch',
+                            onTap: () => showAudioEffectsSheet(context),
                           ),
-                          label: const Text('Up Next'),
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          side: const BorderSide(color: Colors.white12),
-                          onPressed: () => _showQueueSheet(context),
-                        ),
-                        const SizedBox(width: 8),
-                        ActionChip(
-                          avatar: const Icon(
-                            Icons.graphic_eq_rounded,
-                            size: 18,
-                            color: Colors.white70,
-                          ),
-                          label: const Text('EQ & Pitch'),
-                          backgroundColor: Colors.white.withValues(alpha: 0.08),
-                          side: const BorderSide(color: Colors.white12),
-                          onPressed: () => showAudioEffectsSheet(context),
-                        ),
-                        if (sleepRemaining != null) ...[
-                          const SizedBox(width: 8),
-                          ActionChip(
-                            avatar: const Icon(
-                              Icons.bedtime_rounded,
-                              size: 16,
-                              color: AppTheme.accentBright,
+                          if (sleepRemaining != null)
+                            _TabPill(
+                              icon: Icons.bedtime_rounded,
+                              label:
+                                  '${sleepRemaining.inMinutes}:${(sleepRemaining.inSeconds % 60).toString().padLeft(2, '0')}',
+                              active: true,
+                              onTap: () => showSleepTimerSheet(context),
                             ),
-                            label: Text(
-                              '${sleepRemaining.inMinutes}:${(sleepRemaining.inSeconds % 60).toString().padLeft(2, '0')}',
-                              style: const TextStyle(
-                                color: AppTheme.accentBright,
-                              ),
-                            ),
-                            backgroundColor:
-                                AppTheme.accent.withValues(alpha: 0.2),
-                            side: BorderSide(
-                              color: AppTheme.accent.withValues(alpha: 0.4),
-                            ),
-                            onPressed: () => showSleepTimerSheet(context),
-                          ),
                         ],
-                      ],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -336,6 +328,55 @@ class NowPlayingScreen extends ConsumerWidget {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (_) => const _QueueSheet(),
+    );
+  }
+}
+
+class _TabPill extends StatelessWidget {
+  const _TabPill({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(24),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: active ? AppTheme.emeraldGlowGradient : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: active ? Colors.black : Colors.white70,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                color: active ? Colors.black : Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

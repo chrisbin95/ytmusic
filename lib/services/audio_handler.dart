@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
@@ -58,6 +59,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   final _repeatController =
       StreamController<AudioServiceRepeatMode>.broadcast();
   final _errorController = StreamController<String>.broadcast();
+  final _statusController = StreamController<String?>.broadcast();
   final _sleepTimerController = StreamController<Duration?>.broadcast();
 
   Stream<bool> get radioEnabledStream => _radioEnabledController.stream;
@@ -71,6 +73,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   AudioServiceRepeatMode get repeatMode => _repeatMode;
 
   Stream<String> get errorStream => _errorController.stream;
+  Stream<String?> get statusStream => _statusController.stream;
 
   Stream<Duration?> get sleepTimerStream => _sleepTimerController.stream;
   Duration? get sleepRemaining => _sleepRemaining;
@@ -123,7 +126,36 @@ class YTMusicAudioHandler extends BaseAudioHandler
       }
     });
 
-    unawaited(_restoreAudioEffects());
+    _player.androidAudioSessionIdStream.listen((sessionId) {
+      if (sessionId != null) {
+        unawaited(_restoreAudioEffects());
+      }
+    });
+
+    unawaited(_configureAudioSession());
+  }
+
+  Future<void> _configureAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+      session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          if (event.type == AudioInterruptionType.duck) {
+            unawaited(_player.setVolume(0.3));
+          } else {
+            unawaited(pause());
+          }
+        } else {
+          if (event.type == AudioInterruptionType.duck) {
+            unawaited(_player.setVolume(1.0));
+          }
+        }
+      });
+      session.becomingNoisyEventStream.listen((_) {
+        unawaited(pause());
+      });
+    } catch (_) {}
   }
 
   Future<void> _restoreAudioEffects() async {
@@ -428,7 +460,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
   Future<void> _loadAndPlayCurrent({
     bool forceRefresh = false,
-    bool useDirectFallback = false,
+    bool useDownloadFallback = false,
     Duration? resumePosition,
   }) async {
     final track = currentTrack;
@@ -438,47 +470,57 @@ class YTMusicAudioHandler extends BaseAudioHandler
     _retryCount = forceRefresh ? _retryCount : 0;
 
     mediaItem.add(track.toMediaItem());
+    _statusController.add('Resolving stream...');
     _broadcastState(_player.playbackEvent);
 
     try {
-      final streamUri = await _yt.getAudioStreamUrl(
-        track.id,
-        forceRefresh: forceRefresh,
-      );
-
-      // Abort if user already skipped to another track while resolving.
+      final cacheFile = await AudioCacheManager.getCacheFileForTrack(track.id);
       if (generation != _loadGeneration) return;
 
-      final AudioSource source;
-      if (useDirectFallback) {
-        source = AudioSource.uri(
-          streamUri,
-          headers: _streamHeaders,
-        );
-      } else {
-        final cacheFile =
-            await AudioCacheManager.getCacheFileForTrack(track.id);
-        if (generation != _loadGeneration) return;
-
-        if (forceRefresh) {
-          await _deleteCacheFiles(cacheFile);
-        }
-
-        // ignore: experimental_member_use
-        source = LockCachingAudioSource(
-          streamUri,
-          cacheFile: cacheFile,
-          headers: _streamHeaders,
-        );
+      if (forceRefresh) {
+        await _deleteCacheFiles(cacheFile);
       }
 
-      await _player.setAudioSource(
-        source,
-        initialPosition: resumePosition ?? Duration.zero,
-      );
+      final AudioSource source;
+      if (!forceRefresh &&
+          await cacheFile.exists() &&
+          await cacheFile.length() > 16384) {
+        source = AudioSource.file(cacheFile.path);
+      } else {
+        final resolved = await _yt.getAudioStream(
+          track.id,
+          forceRefresh: forceRefresh,
+        );
+        if (generation != _loadGeneration) return;
+
+        if (useDownloadFallback) {
+          _statusController.add('Buffering audio stream...');
+          await _yt.downloadStreamToFile(resolved.streamInfo, cacheFile);
+          if (generation != _loadGeneration) return;
+          source = AudioSource.file(cacheFile.path);
+        } else {
+          _statusController.add('Connecting...');
+          source = AudioSource.uri(
+            resolved.url,
+            headers: _streamHeaders,
+          );
+        }
+      }
+
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+      await _player.setVolume(1.0);
+
+      await _player
+          .setAudioSource(
+            source,
+            initialPosition: resumePosition ?? Duration.zero,
+          )
+          .timeout(const Duration(seconds: 15));
       if (generation != _loadGeneration) return;
 
-      await _player.play();
+      _statusController.add(null);
+      unawaited(_player.play());
       _retryCount = 0;
 
       // Pre-buffer next track & enforce disk cache limit in background.
@@ -504,6 +546,10 @@ class YTMusicAudioHandler extends BaseAudioHandler
       if (await mimeFile.exists()) {
         await mimeFile.delete();
       }
+      final partFile = File('${cacheFile.path}.part');
+      if (await partFile.exists()) {
+        await partFile.delete();
+      }
     } catch (_) {}
   }
 
@@ -511,6 +557,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
     if (_isRecovering || currentTrack == null) return;
     if (_retryCount >= 2) {
       final summary = friendlyErrorMessage(error);
+      _statusController.add('Error: $summary');
       _errorController.add('Playback failed ($summary): ${currentTrack!.title}');
       return;
     }
@@ -519,11 +566,11 @@ class YTMusicAudioHandler extends BaseAudioHandler
     _retryCount++;
     try {
       final resumePos = _player.position;
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       await _loadAndPlayCurrent(
         forceRefresh: true,
-        // Fall back to direct AudioSource.uri on retry to bypass local proxy issues.
-        useDirectFallback: _retryCount >= 1,
+        // Fall back to youtube_explode_dart stream download on retry.
+        useDownloadFallback: _retryCount >= 1,
         resumePosition: resumePos > Duration.zero ? resumePos : null,
       );
     } finally {
@@ -645,6 +692,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Future<void> disposeHandler() async {
     _sleepTimer?.cancel();
     await _sleepTimerController.close();
+    await _statusController.close();
     await _radioEnabledController.close();
     await _shuffleController.close();
     await _repeatController.close();

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -8,13 +10,15 @@ import 'innertube_service.dart';
 import 'retry_helper.dart';
 import 'storage_service.dart';
 
-class _CachedStreamUrl {
-  const _CachedStreamUrl({
+class ResolvedAudioStream {
+  const ResolvedAudioStream({
     required this.url,
+    required this.streamInfo,
     required this.expiresAt,
   });
 
   final Uri url;
+  final AudioOnlyStreamInfo streamInfo;
   final DateTime expiresAt;
 
   bool get isExpired =>
@@ -36,8 +40,10 @@ class YouTubeService {
   final YoutubeExplode _yt;
   final InnerTubeService _innerTube;
 
-  final Map<String, _CachedStreamUrl> _streamCache = <String, _CachedStreamUrl>{};
-  final Map<String, Future<Uri>> _inFlightStreams = <String, Future<Uri>>{};
+  final Map<String, ResolvedAudioStream> _streamCache =
+      <String, ResolvedAudioStream>{};
+  final Map<String, Future<ResolvedAudioStream>> _inFlightStreams =
+      <String, Future<ResolvedAudioStream>>{};
 
   /// Searches YouTube Music (Songs, Albums, Artists) with fallback to
   /// `youtube_explode_dart` video search if InnerTube is unavailable.
@@ -173,17 +179,15 @@ class YouTubeService {
     }
   }
 
-  /// Resolves a playable audio-only stream [Uri] for [videoId].
-  /// Uses an in-memory cache with automatic expiration detection and
-  /// deduplicates concurrent requests for the same [videoId].
-  Future<Uri> getAudioStreamUrl(
+  /// Resolves a playable audio-only [ResolvedAudioStream] for [videoId].
+  Future<ResolvedAudioStream> getAudioStream(
     String videoId, {
     bool forceRefresh = false,
   }) async {
     if (!forceRefresh) {
       final cached = _streamCache[videoId];
       if (cached != null && !cached.isExpired) {
-        return cached.url;
+        return cached;
       }
     } else {
       _streamCache.remove(videoId);
@@ -192,7 +196,7 @@ class YouTubeService {
     final existing = _inFlightStreams[videoId];
     if (existing != null) return existing;
 
-    final future = _fetchAudioStreamUrl(videoId);
+    final future = _fetchAudioStream(videoId);
     _inFlightStreams[videoId] = future;
     try {
       return await future;
@@ -201,7 +205,46 @@ class YouTubeService {
     }
   }
 
-  Future<Uri> _fetchAudioStreamUrl(String videoId) async {
+  /// Convenience wrapper returning just the stream [Uri].
+  Future<Uri> getAudioStreamUrl(
+    String videoId, {
+    bool forceRefresh = false,
+  }) async {
+    final resolved = await getAudioStream(videoId, forceRefresh: forceRefresh);
+    return resolved.url;
+  }
+
+  /// Downloads [streamInfo] directly via `youtube_explode_dart`'s internal
+  /// HTTP client to [targetFile], bypassing ExoPlayer header/403 issues.
+  Future<void> downloadStreamToFile(
+    AudioOnlyStreamInfo streamInfo,
+    File targetFile,
+  ) async {
+    final tempFile = File('${targetFile.path}.part');
+    final sink = tempFile.openWrite();
+    try {
+      final stream = _yt.videos.streams.get(streamInfo);
+      await for (final chunk in stream) {
+        sink.add(chunk);
+      }
+      await sink.flush();
+      await sink.close();
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      await tempFile.rename(targetFile.path);
+    } catch (e) {
+      await sink.close();
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  Future<ResolvedAudioStream> _fetchAudioStream(String videoId) async {
     StreamManifest manifest;
     try {
       manifest = await withRetry(
@@ -240,8 +283,13 @@ class YouTubeService {
 
     final url = selected.url;
     final expiresAt = _extractExpiry(url);
-    _streamCache[videoId] = _CachedStreamUrl(url: url, expiresAt: expiresAt);
-    return url;
+    final resolved = ResolvedAudioStream(
+      url: url,
+      streamInfo: selected,
+      expiresAt: expiresAt,
+    );
+    _streamCache[videoId] = resolved;
+    return resolved;
   }
 
   DateTime _extractExpiry(Uri url) {
