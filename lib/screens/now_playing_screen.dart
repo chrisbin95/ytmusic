@@ -1,5 +1,6 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/track.dart';
@@ -142,7 +143,13 @@ class NowPlayingScreen extends ConsumerWidget {
                   if (playbackStatus != null && !isActuallyPlaying)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: _PlaybackStatusBadge(status: playbackStatus),
+                      child: _PlaybackStatusBadge(
+                        status: playbackStatus,
+                        onTap: () => _showDiagnosticsSheet(
+                          context,
+                          handler.diagnosticLogs,
+                        ),
+                      ),
                     ),
                   AudioVisualizer(
                     isPlaying: isActuallyPlaying,
@@ -301,6 +308,61 @@ class NowPlayingScreen extends ConsumerWidget {
     );
   }
 
+  void _showDiagnosticsSheet(BuildContext context, List<String> logs) {
+    final text = logs.isEmpty ? 'No playback logs yet.' : logs.join('\n');
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Playback Diagnostics',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: text));
+                    Navigator.of(ctx).pop();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Playback log copied')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: const Text('Copy'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  text,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11.5,
+                    color: AppTheme.textSecondary,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showQueueSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
@@ -364,9 +426,10 @@ class _TabPill extends StatelessWidget {
 }
 
 class _PlaybackStatusBadge extends StatelessWidget {
-  const _PlaybackStatusBadge({required this.status});
+  const _PlaybackStatusBadge({required this.status, this.onTap});
 
   final String status;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -384,31 +447,35 @@ class _PlaybackStatusBadge extends StatelessWidget {
 
     final color = isError ? Colors.redAccent : AppTheme.accentBright;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: color),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              status,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isError ? Colors.redAccent : Colors.white,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                status,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isError ? Colors.redAccent : Colors.white,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

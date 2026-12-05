@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -14,13 +15,13 @@ import 'storage_service.dart';
 class ResolvedAudioStream {
   const ResolvedAudioStream({
     required this.url,
-    required this.streamInfo,
+    this.streamInfo,
     required this.expiresAt,
     this.headers = const <String, String>{},
   });
 
   final Uri url;
-  final StreamInfo streamInfo;
+  final StreamInfo? streamInfo;
   final DateTime expiresAt;
   final Map<String, String> headers;
 
@@ -45,6 +46,12 @@ class YouTubeService {
   final YoutubeExplode _yt;
   final InnerTubeService _innerTube;
   final http.Client _httpClient;
+
+  void Function(String message)? onLog;
+
+  void _log(String message) {
+    onLog?.call(message);
+  }
 
   final Map<String, ResolvedAudioStream> _streamCache =
       <String, ResolvedAudioStream>{};
@@ -285,14 +292,19 @@ class YouTubeService {
     File targetFile,
   ) async {
     final tempFile = File('${targetFile.path}.part');
-    try {
-      await _writeExplodeStream(resolved.streamInfo, tempFile);
-    } catch (_) {
-      if (await tempFile.exists()) {
-        try {
-          await tempFile.delete();
-        } catch (_) {}
+    final info = resolved.streamInfo;
+    if (info != null) {
+      try {
+        await _writeExplodeStream(info, tempFile);
+      } catch (_) {
+        if (await tempFile.exists()) {
+          try {
+            await tempFile.delete();
+          } catch (_) {}
+        }
+        await _writeDirectHttpStream(resolved.url, resolved.headers, tempFile);
       }
+    } else {
       await _writeDirectHttpStream(resolved.url, resolved.headers, tempFile);
     }
 
@@ -368,7 +380,9 @@ class YouTubeService {
     Object? lastError;
 
     for (final client in clientCandidates) {
+      final clientLabel = client?.toString() ?? 'default';
       try {
+        _log('Trying yt client: $clientLabel');
         final manifest = await _yt.videos.streams
             .getManifest(
               videoId,
@@ -378,8 +392,13 @@ class YouTubeService {
             .timeout(const Duration(seconds: 7));
 
         final candidates = _pickCandidateStreams(manifest);
+        _log('$clientLabel: ${candidates.length} candidate stream(s)');
         for (final candidate in candidates) {
-          final verifiedHeaders = await _probeStreamUrl(candidate.url, client);
+          final verifiedHeaders = await _probeStreamUrl(
+            candidate.url,
+            client,
+            label: clientLabel,
+          );
           if (verifiedHeaders != null) {
             final resolved = ResolvedAudioStream(
               url: candidate.url,
@@ -392,8 +411,16 @@ class YouTubeService {
           }
         }
       } catch (e) {
+        _log('$clientLabel failed: $e');
         lastError = e;
       }
+    }
+
+    // Fallback: try public Piped instances if all direct YouTube clients failed.
+    final pipedResolved = await _fetchFromPipedFallback(videoId);
+    if (pipedResolved != null) {
+      _streamCache[videoId] = pipedResolved;
+      return pipedResolved;
     }
 
     throw Exception(
@@ -401,6 +428,55 @@ class YouTubeService {
           ? 'No playable stream found ($lastError)'
           : 'No playable audio stream available (HTTP 403 / blocked)',
     );
+  }
+
+  Future<ResolvedAudioStream?> _fetchFromPipedFallback(String videoId) async {
+    const instances = <String>[
+      'https://pipedapi.kavin.rocks',
+      'https://pipedapi.adminforge.de',
+    ];
+    for (final base in instances) {
+      try {
+        _log('Trying Piped fallback: $base');
+        final res = await _httpClient
+            .get(Uri.parse('$base/streams/$videoId'))
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode != 200) {
+          _log('Piped $base HTTP ${res.statusCode}');
+          continue;
+        }
+        final decoded = jsonDecode(res.body);
+        if (decoded is! Map<String, dynamic>) continue;
+        final audioStreams = decoded['audioStreams'];
+        if (audioStreams is! List || audioStreams.isEmpty) continue;
+
+        final valid = audioStreams
+            .whereType<Map<String, dynamic>>()
+            .where((s) => (s['url'] as String?)?.isNotEmpty ?? false)
+            .toList()
+          ..sort(
+            (a, b) => ((a['bitrate'] as num?) ?? 0)
+                .compareTo((b['bitrate'] as num?) ?? 0),
+          );
+        if (valid.isEmpty) continue;
+
+        final picked = _storage.highQualityAudio
+            ? valid.last
+            : valid[valid.length ~/ 2];
+        final uri = Uri.parse(picked['url'] as String);
+        final headers = await _probeStreamUrl(uri, null, label: 'piped');
+        if (headers != null) {
+          return ResolvedAudioStream(
+            url: uri,
+            expiresAt: _extractExpiry(uri),
+            headers: headers,
+          );
+        }
+      } catch (e) {
+        _log('Piped $base error: $e');
+      }
+    }
+    return null;
   }
 
   List<StreamInfo> _pickCandidateStreams(StreamManifest manifest) {
@@ -439,8 +515,9 @@ class YouTubeService {
   /// succeeded (`200`/`206`), or `null` if the URL is blocked/unplayable.
   Future<Map<String, String>?> _probeStreamUrl(
     Uri url,
-    YoutubeApiClient? client,
-  ) async {
+    YoutubeApiClient? client, {
+    String label = '',
+  }) async {
     final headerOptions = <Map<String, String>>[
       const <String, String>{},
       if (client == YoutubeApiClient.ios)
@@ -465,11 +542,12 @@ class YouTubeService {
             await _httpClient.send(req).timeout(const Duration(seconds: 4));
         // Drain/cancel body stream immediately without downloading the whole file.
         unawaited(res.stream.drain<void>().catchError((_) {}));
+        _log('Probe $label (ua=${headers.isNotEmpty}) -> HTTP ${res.statusCode}');
         if (res.statusCode == 200 || res.statusCode == 206) {
           return headers;
         }
-      } catch (_) {
-        // Try next header option or next client.
+      } catch (e) {
+        _log('Probe $label error: $e');
       }
     }
     return null;

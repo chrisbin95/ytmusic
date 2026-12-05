@@ -61,6 +61,19 @@ class YTMusicAudioHandler extends BaseAudioHandler
   final _errorController = StreamController<String>.broadcast();
   final _statusController = StreamController<String?>.broadcast();
   final _sleepTimerController = StreamController<Duration?>.broadcast();
+  final List<String> _diagnosticLogs = <String>[];
+
+  List<String> get diagnosticLogs => List<String>.unmodifiable(_diagnosticLogs);
+
+  void _addLog(String message) {
+    final now = DateTime.now();
+    final ts =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+    _diagnosticLogs.add('[$ts] $message');
+    if (_diagnosticLogs.length > 40) {
+      _diagnosticLogs.removeAt(0);
+    }
+  }
 
   Stream<bool> get radioEnabledStream => _radioEnabledController.stream;
   bool get radioEnabled => _radioEnabled;
@@ -101,14 +114,17 @@ class YTMusicAudioHandler extends BaseAudioHandler
           : null;
 
   void _init() {
+    _yt.onLog = _addLog;
     _player.playbackEventStream.listen(
       _broadcastState,
       onError: (Object error, StackTrace stackTrace) {
+        _addLog('playbackEvent error: $error');
         _handlePlaybackError(error);
       },
     );
 
     _player.processingStateStream.listen((state) {
+      _addLog('processingState -> $state (playing=${_player.playing})');
       if (state == ProcessingState.completed) {
         _onTrackCompleted();
       }
@@ -466,6 +482,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
     mediaItem.add(track.toMediaItem());
     _statusController.add('Resolving stream...');
+    _addLog('Loading "${track.title}" (${track.id}) fallback=$useDownloadFallback');
     _broadcastState(_player.playbackEvent);
 
     try {
@@ -490,13 +507,16 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
         if (useDownloadFallback) {
           _statusController.add('Buffering audio stream...');
+          _addLog('Downloading stream to cache...');
           await _yt
               .downloadStreamToFile(resolved, cacheFile)
-              .timeout(const Duration(seconds: 25));
+              .timeout(const Duration(seconds: 30));
           if (generation != _loadGeneration) return;
+          _addLog('Downloaded ${await cacheFile.length()} bytes');
           source = AudioSource.file(cacheFile.path);
         } else {
           _statusController.add('Connecting...');
+          _addLog('Setting URI source (headers=${resolved.headers.keys.toList()})');
           source = AudioSource.uri(
             resolved.url,
             headers: resolved.headers.isEmpty ? null : resolved.headers,
@@ -506,13 +526,14 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
       await _player.setVolume(1.0);
 
-      await _player
+      final dur = await _player
           .setAudioSource(
             source,
             initialPosition: resumePosition ?? Duration.zero,
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 12));
       if (generation != _loadGeneration) return;
+      _addLog('setAudioSource ready (dur=$dur)');
 
       _statusController.add(null);
       unawaited(_player.play());
@@ -528,6 +549,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
       );
     } catch (e) {
       if (generation != _loadGeneration) return;
+      _addLog('_loadAndPlayCurrent catch: $e');
       await _handlePlaybackError(e);
     }
   }
