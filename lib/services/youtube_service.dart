@@ -18,12 +18,14 @@ class ResolvedAudioStream {
     this.streamInfo,
     required this.expiresAt,
     this.headers = const <String, String>{},
+    this.clientLabel = 'unknown',
   });
 
   final Uri url;
   final StreamInfo? streamInfo;
   final DateTime expiresAt;
   final Map<String, String> headers;
+  final String clientLabel;
 
   bool get isExpired =>
       DateTime.now().isAfter(expiresAt.subtract(const Duration(minutes: 5)));
@@ -253,8 +255,9 @@ class YouTubeService {
   Future<ResolvedAudioStream> getAudioStream(
     String videoId, {
     bool forceRefresh = false,
+    Set<String> excludedClients = const <String>{},
   }) async {
-    if (!forceRefresh) {
+    if (!forceRefresh && excludedClients.isEmpty) {
       final cached = _streamCache[videoId];
       if (cached != null && !cached.isExpired) {
         return cached;
@@ -263,15 +266,21 @@ class YouTubeService {
       _streamCache.remove(videoId);
     }
 
-    final existing = _inFlightStreams[videoId];
-    if (existing != null) return existing;
+    if (excludedClients.isEmpty) {
+      final existing = _inFlightStreams[videoId];
+      if (existing != null) return existing;
+    }
 
-    final future = _fetchAudioStream(videoId);
-    _inFlightStreams[videoId] = future;
+    final future = _fetchAudioStream(videoId, excludedClients: excludedClients);
+    if (excludedClients.isEmpty) {
+      _inFlightStreams[videoId] = future;
+    }
     try {
       return await future;
     } finally {
-      _inFlightStreams.remove(videoId);
+      if (excludedClients.isEmpty) {
+        _inFlightStreams.remove(videoId);
+      }
     }
   }
 
@@ -292,20 +301,21 @@ class YouTubeService {
     File targetFile,
   ) async {
     final tempFile = File('${targetFile.path}.part');
-    final info = resolved.streamInfo;
-    if (info != null) {
-      try {
-        await _writeExplodeStream(info, tempFile);
-      } catch (_) {
-        if (await tempFile.exists()) {
-          try {
-            await tempFile.delete();
-          } catch (_) {}
-        }
-        await _writeDirectHttpStream(resolved.url, resolved.headers, tempFile);
-      }
-    } else {
+    // Prefer direct HTTP download of the already-probed URL; fall back to
+    // youtube_explode_dart's stream reader only if direct HTTP fails.
+    try {
       await _writeDirectHttpStream(resolved.url, resolved.headers, tempFile);
+    } catch (e) {
+      _log('Direct HTTP download failed ($e), trying explode stream...');
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      final info = resolved.streamInfo;
+      if (info == null) rethrow;
+      await _writeExplodeStream(info, tempFile)
+          .timeout(const Duration(seconds: 15));
     }
 
     if (!await tempFile.exists() || await tempFile.length() <= 16384) {
@@ -366,21 +376,30 @@ class YouTubeService {
     }
   }
 
-  Future<ResolvedAudioStream> _fetchAudioStream(String videoId) async {
-    // Query clients one-by-one and verify each candidate URL with a fast
-    // Range probe so we never hand a 403/dead URL to ExoPlayer.
-    final clientCandidates = <YoutubeApiClient?>[
-      YoutubeApiClient.androidVr,
-      YoutubeApiClient.tv,
-      YoutubeApiClient.android,
-      YoutubeApiClient.ios,
-      null, // default youtube_explode_dart client fallback
+  Future<ResolvedAudioStream> _fetchAudioStream(
+    String videoId, {
+    Set<String> excludedClients = const <String>{},
+  }) async {
+    // Query clients one-by-one and verify each candidate URL with a 64 KB
+    // Range probe so we never hand a 403/SABR/throttled URL to ExoPlayer.
+    final clientCandidates = <({String label, YoutubeApiClient? client})>[
+      (label: 'androidVr', client: YoutubeApiClient.androidVr),
+      (label: 'ios', client: YoutubeApiClient.ios),
+      (label: 'safari', client: YoutubeApiClient.safari),
+      (label: 'tv', client: YoutubeApiClient.tv),
+      (label: 'android', client: YoutubeApiClient.android),
+      (label: 'default', client: null),
     ];
 
     Object? lastError;
 
-    for (final client in clientCandidates) {
-      final clientLabel = client?.toString() ?? 'default';
+    for (final entry in clientCandidates) {
+      final clientLabel = entry.label;
+      final client = entry.client;
+      if (excludedClients.contains(clientLabel)) {
+        _log('Skipping excluded client: $clientLabel');
+        continue;
+      }
       try {
         _log('Trying yt client: $clientLabel');
         final manifest = await _yt.videos.streams
@@ -405,6 +424,7 @@ class YouTubeService {
               streamInfo: candidate,
               expiresAt: _extractExpiry(candidate.url),
               headers: verifiedHeaders,
+              clientLabel: clientLabel,
             );
             _streamCache[videoId] = resolved;
             return resolved;
@@ -416,11 +436,12 @@ class YouTubeService {
       }
     }
 
-    // Fallback: try public Piped instances if all direct YouTube clients failed.
-    final pipedResolved = await _fetchFromPipedFallback(videoId);
-    if (pipedResolved != null) {
-      _streamCache[videoId] = pipedResolved;
-      return pipedResolved;
+    if (!excludedClients.contains('piped')) {
+      final pipedResolved = await _fetchFromPipedFallback(videoId);
+      if (pipedResolved != null) {
+        _streamCache[videoId] = pipedResolved;
+        return pipedResolved;
+      }
     }
 
     throw Exception(
@@ -470,6 +491,7 @@ class YouTubeService {
             url: uri,
             expiresAt: _extractExpiry(uri),
             headers: headers,
+            clientLabel: 'piped',
           );
         }
       } catch (e) {
@@ -511,13 +533,18 @@ class YouTubeService {
     return ordered;
   }
 
-  /// Probes [url] with a 1 KB HTTP Range request. Returns the headers map that
-  /// succeeded (`200`/`206`), or `null` if the URL is blocked/unplayable.
+  /// Probes [url] with a 64 KB HTTP Range request and verifies actual bytes
+  /// download cleanly. Returns the headers map that succeeded, or `null`.
   Future<Map<String, String>?> _probeStreamUrl(
     Uri url,
     YoutubeApiClient? client, {
     String label = '',
   }) async {
+    if (url.queryParameters['sabr'] == '1') {
+      _log('Skipping $label: SABR stream not supported by ExoPlayer');
+      return null;
+    }
+
     final headerOptions = <Map<String, String>>[
       const <String, String>{},
       if (client == YoutubeApiClient.ios)
@@ -536,15 +563,25 @@ class YouTubeService {
     for (final headers in headerOptions) {
       try {
         final req = http.Request('GET', url);
-        req.headers['Range'] = 'bytes=0-1023';
+        req.headers['Range'] = 'bytes=0-65535';
         req.headers.addAll(headers);
         final res =
             await _httpClient.send(req).timeout(const Duration(seconds: 4));
-        // Drain/cancel body stream immediately without downloading the whole file.
-        unawaited(res.stream.drain<void>().catchError((_) {}));
-        _log('Probe $label (ua=${headers.isNotEmpty}) -> HTTP ${res.statusCode}');
-        if (res.statusCode == 200 || res.statusCode == 206) {
-          return headers;
+        final contentType = res.headers['content-type'] ?? '';
+        if ((res.statusCode == 200 || res.statusCode == 206) &&
+            !contentType.startsWith('text/')) {
+          var bytes = 0;
+          await for (final chunk in res.stream.timeout(const Duration(seconds: 4))) {
+            bytes += chunk.length;
+            if (bytes >= 4096) break;
+          }
+          _log('Probe $label (ua=${headers.isNotEmpty}) -> HTTP ${res.statusCode} ($bytes B)');
+          if (bytes > 0) {
+            return headers;
+          }
+        } else {
+          unawaited(res.stream.drain<void>().catchError((_) {}));
+          _log('Probe $label (ua=${headers.isNotEmpty}) -> HTTP ${res.statusCode} ($contentType)');
         }
       } catch (e) {
         _log('Probe $label error: $e');

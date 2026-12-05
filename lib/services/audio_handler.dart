@@ -49,6 +49,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
   bool _isRecovering = false;
   int _retryCount = 0;
   int _loadGeneration = 0;
+  String? _lastResolvedClient;
+  final Set<String> _excludedClientsForCurrent = <String>{};
 
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
@@ -478,7 +480,11 @@ class YTMusicAudioHandler extends BaseAudioHandler
     if (track == null) return;
 
     final generation = ++_loadGeneration;
-    _retryCount = forceRefresh ? _retryCount : 0;
+    if (!forceRefresh) {
+      _retryCount = 0;
+      _excludedClientsForCurrent.clear();
+      _lastResolvedClient = null;
+    }
 
     mediaItem.add(track.toMediaItem());
     _statusController.add('Resolving stream...');
@@ -502,21 +508,25 @@ class YTMusicAudioHandler extends BaseAudioHandler
         final resolved = await _yt.getAudioStream(
           track.id,
           forceRefresh: forceRefresh,
+          excludedClients: _excludedClientsForCurrent,
         );
         if (generation != _loadGeneration) return;
+        _lastResolvedClient = resolved.clientLabel;
 
         if (useDownloadFallback) {
           _statusController.add('Buffering audio stream...');
-          _addLog('Downloading stream to cache...');
+          _addLog('Downloading stream (${resolved.clientLabel}) to cache...');
           await _yt
               .downloadStreamToFile(resolved, cacheFile)
-              .timeout(const Duration(seconds: 30));
+              .timeout(const Duration(seconds: 25));
           if (generation != _loadGeneration) return;
           _addLog('Downloaded ${await cacheFile.length()} bytes');
           source = AudioSource.file(cacheFile.path);
         } else {
           _statusController.add('Connecting...');
-          _addLog('Setting URI source (headers=${resolved.headers.keys.toList()})');
+          _addLog(
+            'Setting URI source (${resolved.clientLabel}, headers=${resolved.headers.keys.toList()})',
+          );
           source = AudioSource.uri(
             resolved.url,
             headers: resolved.headers.isEmpty ? null : resolved.headers,
@@ -572,7 +582,12 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
   Future<void> _handlePlaybackError(Object error) async {
     if (_isRecovering || currentTrack == null) return;
-    if (_retryCount >= 2) {
+    if (_lastResolvedClient != null) {
+      _excludedClientsForCurrent.add(_lastResolvedClient!);
+      _addLog('Excluding failed client: $_lastResolvedClient');
+    }
+
+    if (_retryCount >= 3) {
       final summary = friendlyErrorMessage(error);
       _statusController.add('Error: $summary');
       _errorController.add('Playback failed ($summary): ${currentTrack!.title}');
@@ -583,11 +598,11 @@ class YTMusicAudioHandler extends BaseAudioHandler
     _retryCount++;
     try {
       final resumePos = _player.position;
-      await Future<void>.delayed(const Duration(milliseconds: 400));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
       await _loadAndPlayCurrent(
         forceRefresh: true,
-        // Fall back to youtube_explode_dart stream download on retry.
-        useDownloadFallback: _retryCount >= 1,
+        // Try other clients via URI streaming first; fall back to file download last.
+        useDownloadFallback: _retryCount >= 3,
         resumePosition: resumePos > Duration.zero ? resumePos : null,
       );
     } finally {
