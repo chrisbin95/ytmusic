@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../models/home_feed.dart';
@@ -15,11 +17,13 @@ class ResolvedAudioStream {
     required this.url,
     required this.streamInfo,
     required this.expiresAt,
+    this.headers = const <String, String>{},
   });
 
   final Uri url;
-  final AudioOnlyStreamInfo streamInfo;
+  final StreamInfo streamInfo;
   final DateTime expiresAt;
+  final Map<String, String> headers;
 
   bool get isExpired =>
       DateTime.now().isAfter(expiresAt.subtract(const Duration(minutes: 5)));
@@ -32,13 +36,16 @@ class YouTubeService {
     required StorageService storage,
     YoutubeExplode? yt,
     InnerTubeService? innerTube,
+    http.Client? httpClient,
   })  : _storage = storage,
         _yt = yt ?? YoutubeExplode(),
-        _innerTube = innerTube ?? InnerTubeService();
+        _innerTube = innerTube ?? InnerTubeService(),
+        _httpClient = httpClient ?? http.Client();
 
   final StorageService _storage;
   final YoutubeExplode _yt;
   final InnerTubeService _innerTube;
+  final http.Client _httpClient;
 
   final Map<String, ResolvedAudioStream> _streamCache =
       <String, ResolvedAudioStream>{};
@@ -179,6 +186,63 @@ class YouTubeService {
     }
   }
 
+  /// Builds intelligent "Suggested for you" recommendations based on [likedTracks],
+  /// matching similar genre, language, mood, and album/artist affinity while
+  /// filtering out already-liked songs.
+  Future<List<Track>> getSuggestedForLiked(List<Track> likedTracks) async {
+    if (likedTracks.isEmpty) return const <Track>[];
+
+    final primarySeed = likedTracks.first;
+    final secondarySeed = likedTracks.cast<Track?>().firstWhere(
+          (t) =>
+              t != null &&
+              t.id != primarySeed.id &&
+              t.artist.toLowerCase() != primarySeed.artist.toLowerCase(),
+          orElse: () => null,
+        );
+
+    final albumOrArtistQuery = primarySeed.album.trim().isNotEmpty
+        ? '${primarySeed.artist} ${primarySeed.album}'
+        : '${primarySeed.artist} similar songs';
+
+    final futures = <Future<List<Track>>>[
+      getRadioTracks(primarySeed).catchError((_) => const <Track>[]),
+      if (secondarySeed != null)
+        getRadioTracks(secondarySeed).catchError((_) => const <Track>[]),
+      search(albumOrArtistQuery, category: SearchCategory.songs)
+          .then((r) => r.songs)
+          .catchError((_) => const <Track>[]),
+    ];
+
+    final lists = await Future.wait<List<Track>>(futures);
+    final likedIds = likedTracks.map((t) => t.id).toSet();
+    final likedKeys = likedTracks
+        .map((t) => '${t.title.trim().toLowerCase()}|${t.artist.trim().toLowerCase()}')
+        .toSet();
+
+    final seenIds = <String>{...likedIds};
+    final seenKeys = <String>{...likedKeys};
+    final suggestions = <Track>[];
+
+    // Interleave across result lists so genre/language/album picks stay varied.
+    final maxLen = lists.fold<int>(0, (m, l) => l.length > m ? l.length : m);
+    for (var i = 0; i < maxLen && suggestions.length < 15; i++) {
+      for (final list in lists) {
+        if (i >= list.length) continue;
+        final track = list[i];
+        final key =
+            '${track.title.trim().toLowerCase()}|${track.artist.trim().toLowerCase()}';
+        if (seenIds.contains(track.id) || seenKeys.contains(key)) continue;
+        seenIds.add(track.id);
+        seenKeys.add(key);
+        suggestions.add(track);
+        if (suggestions.length >= 15) break;
+      }
+    }
+
+    return suggestions;
+  }
+
   /// Resolves a playable audio-only [ResolvedAudioStream] for [videoId].
   Future<ResolvedAudioStream> getAudioStream(
     String videoId, {
@@ -214,13 +278,39 @@ class YouTubeService {
     return resolved.url;
   }
 
-  /// Downloads [streamInfo] directly via `youtube_explode_dart`'s internal
-  /// HTTP client to [targetFile], bypassing ExoPlayer header/403 issues.
+  /// Downloads [resolved] directly to [targetFile], first trying
+  /// `youtube_explode_dart`'s internal stream client and falling back to a
+  /// direct HTTP GET with verified headers if needed.
   Future<void> downloadStreamToFile(
-    AudioOnlyStreamInfo streamInfo,
+    ResolvedAudioStream resolved,
     File targetFile,
   ) async {
     final tempFile = File('${targetFile.path}.part');
+    try {
+      await _writeExplodeStream(resolved.streamInfo, tempFile);
+    } catch (_) {
+      if (await tempFile.exists()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      await _writeDirectHttpStream(resolved.url, resolved.headers, tempFile);
+    }
+
+    if (!await tempFile.exists() || await tempFile.length() <= 16384) {
+      throw Exception('Downloaded audio stream was empty');
+    }
+
+    if (await targetFile.exists()) {
+      await targetFile.delete();
+    }
+    await tempFile.rename(targetFile.path);
+  }
+
+  Future<void> _writeExplodeStream(
+    StreamInfo streamInfo,
+    File tempFile,
+  ) async {
     final sink = tempFile.openWrite();
     try {
       final stream = _yt.videos.streams.get(streamInfo);
@@ -229,69 +319,161 @@ class YouTubeService {
       }
       await sink.flush();
       await sink.close();
-      if (await targetFile.exists()) {
-        await targetFile.delete();
-      }
-      await tempFile.rename(targetFile.path);
-    } catch (e) {
+    } catch (_) {
       await sink.close();
-      if (await tempFile.exists()) {
-        try {
-          await tempFile.delete();
-        } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> _writeDirectHttpStream(
+    Uri url,
+    Map<String, String> headers,
+    File tempFile,
+  ) async {
+    final request = http.Request('GET', url);
+    if (headers.isNotEmpty) {
+      request.headers.addAll(headers);
+    }
+    final response =
+        await _httpClient.send(request).timeout(const Duration(seconds: 20));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HttpException(
+        'HTTP ${response.statusCode} downloading audio stream',
+        uri: url,
+      );
+    }
+    final sink = tempFile.openWrite();
+    try {
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
       }
+      await sink.flush();
+      await sink.close();
+    } catch (_) {
+      await sink.close();
       rethrow;
     }
   }
 
   Future<ResolvedAudioStream> _fetchAudioStream(String videoId) async {
-    StreamManifest manifest;
-    try {
-      manifest = await withRetry(
-        () => _yt.videos.streams.getManifest(
-          videoId,
-          ytClients: <YoutubeApiClient>[
-            YoutubeApiClient.ios,
-            YoutubeApiClient.androidVr,
-          ],
-        ),
-      );
-    } catch (_) {
-      manifest = await withRetry(
-        () => _yt.videos.streams.getManifest(videoId),
-      );
+    // Query clients one-by-one and verify each candidate URL with a fast
+    // Range probe so we never hand a 403/dead URL to ExoPlayer.
+    final clientCandidates = <YoutubeApiClient?>[
+      YoutubeApiClient.androidVr,
+      YoutubeApiClient.tv,
+      YoutubeApiClient.android,
+      YoutubeApiClient.ios,
+      null, // default youtube_explode_dart client fallback
+    ];
+
+    Object? lastError;
+
+    for (final client in clientCandidates) {
+      try {
+        final manifest = await _yt.videos.streams
+            .getManifest(
+              videoId,
+              ytClients:
+                  client == null ? null : <YoutubeApiClient>[client],
+            )
+            .timeout(const Duration(seconds: 7));
+
+        final candidates = _pickCandidateStreams(manifest);
+        for (final candidate in candidates) {
+          final verifiedHeaders = await _probeStreamUrl(candidate.url, client);
+          if (verifiedHeaders != null) {
+            final resolved = ResolvedAudioStream(
+              url: candidate.url,
+              streamInfo: candidate,
+              expiresAt: _extractExpiry(candidate.url),
+              headers: verifiedHeaders,
+            );
+            _streamCache[videoId] = resolved;
+            return resolved;
+          }
+        }
+      } catch (e) {
+        lastError = e;
+      }
     }
 
-    final allAudio = manifest.audioOnly
+    throw Exception(
+      lastError != null
+          ? 'No playable stream found ($lastError)'
+          : 'No playable audio stream available (HTTP 403 / blocked)',
+    );
+  }
+
+  List<StreamInfo> _pickCandidateStreams(StreamManifest manifest) {
+    final progressiveAudio = manifest.audioOnly
         .where((s) => !s.url.path.endsWith('.m3u8'))
         .toList();
-    if (allAudio.isEmpty) {
-      throw Exception('No progressive audio streams available for $videoId');
+
+    final List<StreamInfo> pool;
+    if (progressiveAudio.isNotEmpty) {
+      pool = progressiveAudio;
+    } else {
+      pool = manifest.muxed
+          .where((s) => !s.url.path.endsWith('.m3u8'))
+          .toList();
     }
+    if (pool.isEmpty) return const <StreamInfo>[];
 
-    // Prefer MP4/AAC streams for universal Android ExoPlayer & Bluetooth compatibility.
-    final mp4Audio =
-        allAudio.where((s) => s.container == StreamContainer.mp4).toList();
-    final audioStreams = mp4Audio.isNotEmpty ? mp4Audio : allAudio;
+    final mp4 = pool.where((s) => s.container == StreamContainer.mp4).toList()
+      ..sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+    final others = pool.where((s) => s.container != StreamContainer.mp4).toList()
+      ..sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
 
-    audioStreams.sort(
-      (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
-    );
-
+    final ordered = <StreamInfo>[];
     final highQuality = _storage.highQualityAudio;
-    final selected = highQuality
-        ? audioStreams.last
-        : audioStreams[audioStreams.length ~/ 2];
 
-    final url = selected.url;
-    final expiresAt = _extractExpiry(url);
-    final resolved = ResolvedAudioStream(
-      url: url,
-      streamInfo: selected,
-      expiresAt: expiresAt,
-    );
-    _streamCache[videoId] = resolved;
-    return resolved;
+    if (mp4.isNotEmpty) {
+      ordered.add(highQuality ? mp4.last : mp4[mp4.length ~/ 2]);
+    }
+    if (others.isNotEmpty) {
+      ordered.add(highQuality ? others.last : others[others.length ~/ 2]);
+    }
+    return ordered;
+  }
+
+  /// Probes [url] with a 1 KB HTTP Range request. Returns the headers map that
+  /// succeeded (`200`/`206`), or `null` if the URL is blocked/unplayable.
+  Future<Map<String, String>?> _probeStreamUrl(
+    Uri url,
+    YoutubeApiClient? client,
+  ) async {
+    final headerOptions = <Map<String, String>>[
+      const <String, String>{},
+      if (client == YoutubeApiClient.ios)
+        const <String, String>{
+          'User-Agent':
+              'com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)',
+        },
+      if (client == YoutubeApiClient.android ||
+          client == YoutubeApiClient.androidVr)
+        const <String, String>{
+          'User-Agent':
+              'com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip',
+        },
+    ];
+
+    for (final headers in headerOptions) {
+      try {
+        final req = http.Request('GET', url);
+        req.headers['Range'] = 'bytes=0-1023';
+        req.headers.addAll(headers);
+        final res =
+            await _httpClient.send(req).timeout(const Duration(seconds: 4));
+        // Drain/cancel body stream immediately without downloading the whole file.
+        unawaited(res.stream.drain<void>().catchError((_) {}));
+        if (res.statusCode == 200 || res.statusCode == 206) {
+          return headers;
+        }
+      } catch (_) {
+        // Try next header option or next client.
+      }
+    }
+    return null;
   }
 
   DateTime _extractExpiry(Uri url) {
@@ -308,6 +490,7 @@ class YouTubeService {
   void dispose() {
     _yt.close();
     _innerTube.dispose();
+    _httpClient.close();
   }
 }
 

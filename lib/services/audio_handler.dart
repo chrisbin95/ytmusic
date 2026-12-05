@@ -490,14 +490,16 @@ class YTMusicAudioHandler extends BaseAudioHandler
         if (useDownloadFallback) {
           _statusController.add('Buffering audio stream...');
           await _yt
-              .downloadStreamToFile(resolved.streamInfo, cacheFile)
+              .downloadStreamToFile(resolved, cacheFile)
               .timeout(const Duration(seconds: 25));
           if (generation != _loadGeneration) return;
           source = AudioSource.file(cacheFile.path);
         } else {
           _statusController.add('Connecting...');
-          // Do not override User-Agent so ExoPlayer matches the resolved URL cleanly.
-          source = AudioSource.uri(resolved.url);
+          source = AudioSource.uri(
+            resolved.url,
+            headers: resolved.headers.isEmpty ? null : resolved.headers,
+          );
         }
       }
 

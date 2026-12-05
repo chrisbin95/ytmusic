@@ -289,6 +289,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   Widget _buildHomeFeed(List<String> history) {
     final feedAsync = ref.watch(homeFeedProvider);
+    final suggestedAsync = ref.watch(suggestedForYouProvider);
     final handler = ref.read(audioHandlerProvider);
 
     return RefreshIndicator(
@@ -296,6 +297,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       backgroundColor: AppTheme.surfaceElevated,
       onRefresh: () async {
         ref.invalidate(homeFeedProvider);
+        ref.invalidate(suggestedForYouProvider);
         await ref.read(homeFeedProvider.future);
       },
       child: ListView(
@@ -399,6 +401,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 );
               },
             ),
+          ),
+          suggestedAsync.maybeWhen(
+            data: (suggested) => suggested.isEmpty
+                ? const SizedBox.shrink()
+                : _HorizontalTrackCarousel(
+                    title: 'Suggested for you',
+                    tracks: suggested,
+                    onTapTrack: (t) =>
+                        handler.playTrack(t, newQueue: suggested),
+                  ),
+            orElse: () => const SizedBox.shrink(),
           ),
           feedAsync.when(
             loading: () => const Padding(

@@ -1,3 +1,4 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +6,7 @@ import '../models/track.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'artwork_image.dart';
+import 'audio_visualizer.dart';
 import 'playlist_picker_sheet.dart';
 
 class TrackTile extends ConsumerWidget {
@@ -23,6 +25,19 @@ class TrackTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final currentTrack = ref.watch(currentTrackProvider).valueOrNull;
     final isCurrent = currentTrack?.id == track.id;
+    final isActuallyPlaying = isCurrent &&
+        ref.watch(
+          playbackStateProvider.select(
+            (s) =>
+                (s.valueOrNull?.playing ?? false) &&
+                s.valueOrNull?.processingState == AudioProcessingState.ready,
+          ),
+        ) &&
+        ref.watch(
+          positionProvider.select(
+            (p) => (p.valueOrNull ?? Duration.zero) > Duration.zero,
+          ),
+        );
     final isLiked = ref.watch(
       likedTracksProvider.select((list) => list.any((t) => t.id == track.id)),
     );
@@ -49,8 +64,13 @@ class TrackTile extends ConsumerWidget {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: AppTheme.accentBright, width: 1.5),
                 ),
-                child: const Icon(
-                  Icons.equalizer_rounded,
+                alignment: Alignment.center,
+                child: AudioVisualizer(
+                  isPlaying: isActuallyPlaying,
+                  barCount: 4,
+                  height: 18,
+                  barWidth: 3,
+                  barSpacing: 1.5,
                   color: AppTheme.accentBright,
                 ),
               ),

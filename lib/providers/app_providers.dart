@@ -120,6 +120,13 @@ final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
   );
 });
 
+final suggestedForYouProvider = FutureProvider<List<Track>>((ref) async {
+  final liked = ref.watch(likedTracksProvider);
+  if (liked.isEmpty) return const <Track>[];
+  final yt = ref.watch(youtubeServiceProvider);
+  return yt.getSuggestedForLiked(liked);
+});
+
 // =============================================================================
 // Dynamic Album-Art Color Extraction
 // =============================================================================

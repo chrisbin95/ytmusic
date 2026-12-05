@@ -12,6 +12,8 @@ class AudioVisualizer extends StatefulWidget {
     this.speed = 1.0,
     this.barCount = 24,
     this.height = 34,
+    this.barWidth = 3.5,
+    this.barSpacing = 2.0,
     this.color = AppTheme.accentBright,
   });
 
@@ -19,6 +21,8 @@ class AudioVisualizer extends StatefulWidget {
   final double speed;
   final int barCount;
   final double height;
+  final double barWidth;
+  final double barSpacing;
   final Color color;
 
   @override
@@ -93,9 +97,9 @@ class _AudioVisualizerState extends State<AudioVisualizer>
               final barHeight =
                   (widget.height * normalized).clamp(4.0, widget.height);
               return Container(
-                width: 3.5,
+                width: widget.barWidth,
                 height: barHeight,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
+                margin: EdgeInsets.symmetric(horizontal: widget.barSpacing),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(3),
                   gradient: LinearGradient(

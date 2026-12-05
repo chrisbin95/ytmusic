@@ -116,7 +116,7 @@ jobs:
 
       - name: Upload universal release APK
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: ytmusic-app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
@@ -124,7 +124,7 @@ jobs:
 
       - name: Upload split ABIs release APKs
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: ytmusic-app-split-apks
           path: build/app/outputs/flutter-apk/app-*-release.apk
