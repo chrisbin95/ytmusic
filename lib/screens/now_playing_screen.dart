@@ -1,12 +1,15 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/track.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/artwork_image.dart';
+import '../widgets/audio_effects_sheet.dart';
+import '../widgets/audio_visualizer.dart';
 import '../widgets/playlist_picker_sheet.dart';
+import '../widgets/sleep_timer_sheet.dart';
 
 class NowPlayingScreen extends ConsumerWidget {
   const NowPlayingScreen({super.key});
@@ -29,7 +32,9 @@ class NowPlayingScreen extends ConsumerWidget {
     final dominantColor = ref
             .watch(dynamicPaletteProvider(track.artworkUrl))
             .valueOrNull ??
-        const Color(0xFF1E1E2C);
+        const Color(0xFF0E2B1C);
+    final blendedTop =
+        Color.lerp(dominantColor, const Color(0xFF0E2B1C), 0.35)!;
 
     final playbackState = ref.watch(playbackStateProvider).valueOrNull;
     final isPlaying = playbackState?.playing ?? false;
@@ -42,11 +47,14 @@ class NowPlayingScreen extends ConsumerWidget {
     final repeatMode =
         ref.watch(repeatModeProvider).valueOrNull ?? AudioServiceRepeatMode.none;
     final radioEnabled = ref.watch(radioEnabledProvider).valueOrNull ?? true;
+    final sleepRemaining = ref.watch(sleepTimerProvider).valueOrNull;
+    final speed = ref.watch(settingsProvider.select((s) => s.speed));
     final isLiked = ref.watch(
       likedTracksProvider.select((list) => list.any((t) => t.id == track.id)),
     );
 
     final handler = ref.read(audioHandlerProvider);
+    final hasSleepTimer = sleepRemaining != null || handler.sleepAtEndOfTrack;
 
     return GestureDetector(
       onVerticalDragEnd: (details) {
@@ -62,10 +70,11 @@ class NowPlayingScreen extends ConsumerWidget {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              dominantColor.withValues(alpha: 0.9),
+              blendedTop.withValues(alpha: 0.92),
+              AppTheme.surface,
               AppTheme.background,
             ],
-            stops: const [0.0, 0.72],
+            stops: const [0.0, 0.45, 0.85],
           ),
         ),
         child: Scaffold(
@@ -84,7 +93,7 @@ class NowPlayingScreen extends ConsumerWidget {
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 1.4,
-                    color: Colors.white70,
+                    color: AppTheme.accentBright,
                   ),
                 ),
                 if (track.album.isNotEmpty)
@@ -102,9 +111,17 @@ class NowPlayingScreen extends ConsumerWidget {
             ),
             actions: [
               IconButton(
-                icon: const Icon(Icons.queue_music_rounded),
-                tooltip: 'Up Next Queue',
-                onPressed: () => _showQueueSheet(context),
+                icon: Icon(
+                  Icons.bedtime_rounded,
+                  color: hasSleepTimer ? AppTheme.accentBright : Colors.white,
+                ),
+                tooltip: 'Sleep Timer',
+                onPressed: () => showSleepTimerSheet(context),
+              ),
+              IconButton(
+                icon: const Icon(Icons.equalizer_rounded),
+                tooltip: 'Equalizer & Effects',
+                onPressed: () => showAudioEffectsSheet(context),
               ),
             ],
           ),
@@ -115,6 +132,13 @@ class NowPlayingScreen extends ConsumerWidget {
                 children: [
                   const Spacer(flex: 1),
                   _ArtworkCard(artworkUrl: track.artworkUrl),
+                  const SizedBox(height: 16),
+                  AudioVisualizer(
+                    isPlaying: isPlaying && !isBuffering,
+                    speed: speed,
+                    barCount: 28,
+                    height: 30,
+                  ),
                   const Spacer(flex: 1),
                   _TrackHeader(
                     track: track,
@@ -125,9 +149,9 @@ class NowPlayingScreen extends ConsumerWidget {
                     onAddToPlaylist: () =>
                         showPlaylistPickerSheet(context, track),
                   ),
-                  const SizedBox(height: 20),
-                  const _SeekBar(),
                   const SizedBox(height: 16),
+                  const _SeekBar(),
+                  const SizedBox(height: 14),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -135,7 +159,7 @@ class NowPlayingScreen extends ConsumerWidget {
                         icon: Icon(
                           Icons.shuffle_rounded,
                           color: shuffleEnabled
-                              ? AppTheme.accentSecondary
+                              ? AppTheme.accentBright
                               : Colors.white70,
                         ),
                         onPressed: () => handler.setShuffleMode(
@@ -148,18 +172,23 @@ class NowPlayingScreen extends ConsumerWidget {
                         icon: const Icon(Icons.skip_previous_rounded, size: 38),
                         onPressed: handler.skipToPrevious,
                       ),
-                      SizedBox(
+                      Container(
                         width: 72,
                         height: 72,
-                        child: FilledButton(
-                          style: FilledButton.styleFrom(
-                            shape: const CircleBorder(),
-                            backgroundColor: Colors.white,
-                            foregroundColor: Colors.black,
-                            padding: EdgeInsets.zero,
-                          ),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: AppTheme.emeraldGlowGradient,
+                          boxShadow: [
+                            BoxShadow(
+                              color: AppTheme.accent.withValues(alpha: 0.45),
+                              blurRadius: 20,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: IconButton(
                           onPressed: isPlaying ? handler.pause : handler.play,
-                          child: isBuffering
+                          icon: isBuffering
                               ? const SizedBox(
                                   width: 28,
                                   height: 28,
@@ -173,6 +202,7 @@ class NowPlayingScreen extends ConsumerWidget {
                                       ? Icons.pause_rounded
                                       : Icons.play_arrow_rounded,
                                   size: 40,
+                                  color: Colors.black,
                                 ),
                         ),
                       ),
@@ -187,7 +217,7 @@ class NowPlayingScreen extends ConsumerWidget {
                               : Icons.repeat_rounded,
                           color: repeatMode == AudioServiceRepeatMode.none
                               ? Colors.white70
-                              : AppTheme.accentSecondary,
+                              : AppTheme.accentBright,
                         ),
                         onPressed: () {
                           final next = switch (repeatMode) {
@@ -202,51 +232,92 @@ class NowPlayingScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      FilterChip(
-                        selected: radioEnabled,
-                        onSelected: (value) async {
-                          await handler.setRadioEnabled(value);
-                          if (value && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Radio mode active — queuing related tracks',
+                  const SizedBox(height: 18),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        FilterChip(
+                          selected: radioEnabled,
+                          onSelected: (value) async {
+                            await handler.setRadioEnabled(value);
+                            if (value && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Radio mode active — queuing related tracks',
+                                  ),
                                 ),
+                              );
+                            }
+                          },
+                          avatar: Icon(
+                            Icons.radio_rounded,
+                            size: 18,
+                            color: radioEnabled
+                                ? AppTheme.accentBright
+                                : Colors.white70,
+                          ),
+                          label: Text(radioEnabled ? 'Radio On' : 'Radio'),
+                          selectedColor: AppTheme.accent.withValues(alpha: 0.28),
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          side: BorderSide(
+                            color: radioEnabled
+                                ? AppTheme.accent
+                                : Colors.white12,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          avatar: const Icon(
+                            Icons.queue_music_rounded,
+                            size: 18,
+                            color: Colors.white70,
+                          ),
+                          label: const Text('Up Next'),
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          side: const BorderSide(color: Colors.white12),
+                          onPressed: () => _showQueueSheet(context),
+                        ),
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          avatar: const Icon(
+                            Icons.graphic_eq_rounded,
+                            size: 18,
+                            color: Colors.white70,
+                          ),
+                          label: const Text('EQ & Pitch'),
+                          backgroundColor: Colors.white.withValues(alpha: 0.08),
+                          side: const BorderSide(color: Colors.white12),
+                          onPressed: () => showAudioEffectsSheet(context),
+                        ),
+                        if (sleepRemaining != null) ...[
+                          const SizedBox(width: 8),
+                          ActionChip(
+                            avatar: const Icon(
+                              Icons.bedtime_rounded,
+                              size: 16,
+                              color: AppTheme.accentBright,
+                            ),
+                            label: Text(
+                              '${sleepRemaining.inMinutes}:${(sleepRemaining.inSeconds % 60).toString().padLeft(2, '0')}',
+                              style: const TextStyle(
+                                color: AppTheme.accentBright,
                               ),
-                            );
-                          }
-                        },
-                        avatar: Icon(
-                          Icons.radio_rounded,
-                          size: 18,
-                          color: radioEnabled ? Colors.white : Colors.white70,
-                        ),
-                        label: Text(
-                          radioEnabled ? 'Radio On' : 'Start Radio',
-                        ),
-                        selectedColor: AppTheme.accent.withValues(alpha: 0.35),
-                        backgroundColor: Colors.white.withValues(alpha: 0.08),
-                        side: BorderSide.none,
-                      ),
-                      const SizedBox(width: 12),
-                      ActionChip(
-                        avatar: const Icon(
-                          Icons.queue_music_rounded,
-                          size: 18,
-                          color: Colors.white70,
-                        ),
-                        label: const Text('Up Next'),
-                        backgroundColor: Colors.white.withValues(alpha: 0.08),
-                        side: BorderSide.none,
-                        onPressed: () => _showQueueSheet(context),
-                      ),
-                    ],
+                            ),
+                            backgroundColor:
+                                AppTheme.accent.withValues(alpha: 0.2),
+                            side: BorderSide(
+                              color: AppTheme.accent.withValues(alpha: 0.4),
+                            ),
+                            onPressed: () => showSleepTimerSheet(context),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 18),
                 ],
               ),
             ),
@@ -276,43 +347,34 @@ class _ArtworkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context).width - 64;
+    final size = (MediaQuery.sizeOf(context).width - 72).clamp(210.0, 320.0);
     return Hero(
       tag: 'now_playing_artwork',
       child: Container(
-        width: size.clamp(220.0, 340.0),
-        height: size.clamp(220.0, 340.0),
+        width: size,
+        height: size,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: AppTheme.accent.withValues(alpha: 0.28),
+            width: 1.2,
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              blurRadius: 32,
-              offset: const Offset(0, 16),
+              color: Colors.black.withValues(alpha: 0.5),
+              blurRadius: 30,
+              offset: const Offset(0, 14),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: artworkUrl.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: artworkUrl,
-                  fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => _placeholder(),
-                )
-              : _placeholder(),
+        child: ArtworkImage(
+          url: artworkUrl,
+          width: size,
+          height: size,
+          borderRadius: 19,
+          memCacheWidth: 544,
+          iconSize: 80,
         ),
-      ),
-    );
-  }
-
-  Widget _placeholder() {
-    return Container(
-      color: AppTheme.surfaceElevated,
-      child: const Icon(
-        Icons.music_note_rounded,
-        size: 80,
-        color: AppTheme.textSecondary,
       ),
     );
   }
@@ -364,7 +426,7 @@ class _TrackHeader extends StatelessWidget {
         IconButton(
           icon: Icon(
             isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-            color: isLiked ? AppTheme.accent : Colors.white,
+            color: isLiked ? AppTheme.accentBright : Colors.white,
           ),
           onPressed: onToggleLike,
         ),
@@ -410,10 +472,10 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
             trackHeight: 3.5,
             thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
             overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-            activeTrackColor: Colors.white,
+            activeTrackColor: AppTheme.accentBright,
             inactiveTrackColor: Colors.white24,
-            secondaryActiveTrackColor: Colors.white38,
-            thumbColor: Colors.white,
+            secondaryActiveTrackColor: AppTheme.accent.withValues(alpha: 0.4),
+            thumbColor: AppTheme.accentBright,
           ),
           child: Slider(
             value: currentMs,
@@ -526,22 +588,12 @@ class _QueueSheet extends ConsumerWidget {
                     onDismissed: (_) => handler.removeFromQueue(index),
                     child: ListTile(
                       onTap: () => handler.skipToQueueItem(index),
-                      leading: ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: item.thumbnailUrl.isNotEmpty
-                            ? CachedNetworkImage(
-                                imageUrl: item.thumbnailUrl,
-                                width: 44,
-                                height: 44,
-                                fit: BoxFit.cover,
-                                memCacheWidth: 96,
-                              )
-                            : Container(
-                                width: 44,
-                                height: 44,
-                                color: AppTheme.surfaceElevated,
-                                child: const Icon(Icons.music_note_rounded),
-                              ),
+                      leading: ArtworkImage(
+                        url: item.thumbnailUrl,
+                        width: 44,
+                        height: 44,
+                        borderRadius: 6,
+                        memCacheWidth: 96,
                       ),
                       title: Text(
                         item.title,
@@ -551,7 +603,7 @@ class _QueueSheet extends ConsumerWidget {
                           fontWeight:
                               isCurrent ? FontWeight.w700 : FontWeight.w500,
                           color: isCurrent
-                              ? AppTheme.accent
+                              ? AppTheme.accentBright
                               : AppTheme.textPrimary,
                         ),
                       ),
@@ -567,7 +619,7 @@ class _QueueSheet extends ConsumerWidget {
                       trailing: isCurrent
                           ? const Icon(
                               Icons.equalizer_rounded,
-                              color: AppTheme.accent,
+                              color: AppTheme.accentBright,
                             )
                           : null,
                     ),

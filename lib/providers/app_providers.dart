@@ -6,11 +6,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:palette_generator_plus/palette_generator_plus.dart';
 
+import '../models/home_feed.dart';
 import '../models/playlist.dart';
 import '../models/search_result.dart';
 import '../models/track.dart';
 import '../services/audio_handler.dart';
 import '../services/cache_manager.dart';
+import '../services/retry_helper.dart';
 import '../services/storage_service.dart';
 import '../services/youtube_service.dart';
 
@@ -90,6 +92,28 @@ final radioEnabledProvider = StreamProvider<bool>((ref) async* {
 
 final playbackErrorProvider = StreamProvider<String>((ref) {
   return ref.watch(audioHandlerProvider).errorStream;
+});
+
+final sleepTimerProvider = StreamProvider<Duration?>((ref) async* {
+  final handler = ref.watch(audioHandlerProvider);
+  yield handler.sleepRemaining;
+  yield* handler.sleepTimerStream;
+});
+
+// =============================================================================
+// Home / Discover Feed
+// =============================================================================
+
+final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
+  final yt = ref.watch(youtubeServiceProvider);
+  final storage = ref.read(storageServiceProvider);
+  final liked = storage.getLikedTracks();
+  final history = storage.getSearchHistory();
+
+  return yt.getHomeFeed(
+    seedTrack: liked.isNotEmpty ? liked.first : null,
+    recentQuery: history.isNotEmpty ? history.first : null,
+  );
 });
 
 // =============================================================================
@@ -335,7 +359,7 @@ class SearchNotifier extends Notifier<SearchState> {
       if (requestId != _requestId) return;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: 'Search failed. Check your connection and try again.',
+        errorMessage: 'Search failed: ${friendlyErrorMessage(e)}',
       );
     }
   }
@@ -354,6 +378,11 @@ class SettingsState {
     required this.cacheLimitMb,
     required this.radioAutoQueue,
     required this.highQualityAudio,
+    required this.eqEnabled,
+    required this.eqPreset,
+    required this.loudnessGainDb,
+    required this.pitch,
+    required this.speed,
     this.isClearing = false,
   });
 
@@ -361,6 +390,11 @@ class SettingsState {
   final int cacheLimitMb;
   final bool radioAutoQueue;
   final bool highQualityAudio;
+  final bool eqEnabled;
+  final String eqPreset;
+  final double loudnessGainDb;
+  final double pitch;
+  final double speed;
   final bool isClearing;
 
   SettingsState copyWith({
@@ -368,6 +402,11 @@ class SettingsState {
     int? cacheLimitMb,
     bool? radioAutoQueue,
     bool? highQualityAudio,
+    bool? eqEnabled,
+    String? eqPreset,
+    double? loudnessGainDb,
+    double? pitch,
+    double? speed,
     bool? isClearing,
   }) {
     return SettingsState(
@@ -375,6 +414,11 @@ class SettingsState {
       cacheLimitMb: cacheLimitMb ?? this.cacheLimitMb,
       radioAutoQueue: radioAutoQueue ?? this.radioAutoQueue,
       highQualityAudio: highQualityAudio ?? this.highQualityAudio,
+      eqEnabled: eqEnabled ?? this.eqEnabled,
+      eqPreset: eqPreset ?? this.eqPreset,
+      loudnessGainDb: loudnessGainDb ?? this.loudnessGainDb,
+      pitch: pitch ?? this.pitch,
+      speed: speed ?? this.speed,
       isClearing: isClearing ?? this.isClearing,
     );
   }
@@ -390,6 +434,11 @@ class SettingsNotifier extends Notifier<SettingsState> {
       cacheLimitMb: storage.cacheLimitMb,
       radioAutoQueue: storage.radioAutoQueue,
       highQualityAudio: storage.highQualityAudio,
+      eqEnabled: storage.eqEnabled,
+      eqPreset: storage.eqPreset,
+      loudnessGainDb: storage.loudnessGainDb,
+      pitch: storage.pitch,
+      speed: storage.speed,
     );
   }
 
@@ -424,6 +473,39 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setHighQualityAudio(bool enabled) async {
     await ref.read(storageServiceProvider).setHighQualityAudio(enabled);
     state = state.copyWith(highQualityAudio: enabled);
+  }
+
+  Future<void> setEqEnabled(bool enabled) async {
+    await ref.read(audioHandlerProvider).setEqEnabled(enabled);
+    state = state.copyWith(eqEnabled: enabled);
+  }
+
+  Future<void> setEqPreset(String preset) async {
+    await ref.read(audioHandlerProvider).applyEqPreset(preset);
+    state = state.copyWith(eqPreset: preset);
+  }
+
+  Future<void> setLoudnessGainDb(double db) async {
+    await ref.read(audioHandlerProvider).setLoudnessGain(db);
+    state = state.copyWith(loudnessGainDb: db);
+  }
+
+  Future<void> setPitch(double value) async {
+    await ref.read(audioHandlerProvider).setPitch(value);
+    state = state.copyWith(pitch: value);
+  }
+
+  Future<void> setSpeed(double value) async {
+    await ref.read(audioHandlerProvider).setSpeed(value);
+    state = state.copyWith(speed: value);
+  }
+
+  Future<void> resetAudioEffects() async {
+    await setEqEnabled(false);
+    await setEqPreset('Flat');
+    await setLoudnessGainDb(0.0);
+    await setPitch(1.0);
+    await setSpeed(1.0);
   }
 }
 

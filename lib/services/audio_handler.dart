@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
@@ -6,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
 import 'cache_manager.dart';
+import 'retry_helper.dart';
 import 'storage_service.dart';
 import 'youtube_service.dart';
 
@@ -26,7 +28,16 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
   final YouTubeService _yt;
   final StorageService _storage;
-  final AudioPlayer _player = AudioPlayer();
+  final AndroidEqualizer _equalizer = AndroidEqualizer();
+  final AndroidLoudnessEnhancer _loudnessEnhancer = AndroidLoudnessEnhancer();
+  late final AudioPlayer _player = AudioPlayer(
+    audioPipeline: AudioPipeline(
+      androidAudioEffects: <AndroidAudioEffect>[
+        _equalizer,
+        _loudnessEnhancer,
+      ],
+    ),
+  );
 
   final List<Track> _queueTracks = <Track>[];
   int _currentIndex = -1;
@@ -38,11 +49,16 @@ class YTMusicAudioHandler extends BaseAudioHandler
   int _retryCount = 0;
   int _loadGeneration = 0;
 
+  Timer? _sleepTimer;
+  Duration? _sleepRemaining;
+  bool _sleepAtEndOfTrack = false;
+
   final _radioEnabledController = StreamController<bool>.broadcast();
   final _shuffleController = StreamController<bool>.broadcast();
   final _repeatController =
       StreamController<AudioServiceRepeatMode>.broadcast();
   final _errorController = StreamController<String>.broadcast();
+  final _sleepTimerController = StreamController<Duration?>.broadcast();
 
   Stream<bool> get radioEnabledStream => _radioEnabledController.stream;
   bool get radioEnabled => _radioEnabled;
@@ -55,6 +71,22 @@ class YTMusicAudioHandler extends BaseAudioHandler
   AudioServiceRepeatMode get repeatMode => _repeatMode;
 
   Stream<String> get errorStream => _errorController.stream;
+
+  Stream<Duration?> get sleepTimerStream => _sleepTimerController.stream;
+  Duration? get sleepRemaining => _sleepRemaining;
+  bool get sleepAtEndOfTrack => _sleepAtEndOfTrack;
+
+  AndroidEqualizer get equalizer => _equalizer;
+  AndroidLoudnessEnhancer get loudnessEnhancer => _loudnessEnhancer;
+
+  static const Map<String, List<double>> eqPresets = <String, List<double>>{
+    'Flat': <double>[0.0, 0.0, 0.0, 0.0, 0.0],
+    'Bass Boost': <double>[5.5, 3.5, 0.5, 0.0, 1.0],
+    'Pop': <double>[-1.0, 2.5, 4.0, 2.0, -1.0],
+    'Rock': <double>[4.0, 2.0, -1.0, 2.5, 4.5],
+    'Electronic': <double>[4.5, 3.0, 0.0, 2.0, 4.0],
+    'Vocal': <double>[-2.0, 0.0, 4.5, 3.5, 0.5],
+  };
 
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<Duration> get bufferedPositionStream => _player.bufferedPositionStream;
@@ -88,6 +120,118 @@ class YTMusicAudioHandler extends BaseAudioHandler
           mediaItem.add(updated.toMediaItem());
           queue.add(_queueTracks.map((t) => t.toMediaItem()).toList());
         }
+      }
+    });
+
+    unawaited(_restoreAudioEffects());
+  }
+
+  Future<void> _restoreAudioEffects() async {
+    try {
+      await _player.setPitch(_storage.pitch);
+      await _player.setSpeed(_storage.speed);
+      final gain = _storage.loudnessGainDb;
+      await _loudnessEnhancer.setEnabled(gain > 0.05);
+      await _loudnessEnhancer.setTargetGain(gain);
+      await _equalizer.setEnabled(_storage.eqEnabled);
+      if (_storage.eqEnabled) {
+        await applyEqPreset(_storage.eqPreset);
+      }
+    } catch (_) {
+      // Audio effects are Android-only; ignore if unsupported on host.
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Audio Effects & Sleep Timer
+  // ---------------------------------------------------------------------------
+
+  Future<void> setEqEnabled(bool enabled) async {
+    await _storage.setEqEnabled(enabled);
+    try {
+      await _equalizer.setEnabled(enabled);
+      if (enabled) {
+        await applyEqPreset(_storage.eqPreset);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> applyEqPreset(String presetName) async {
+    await _storage.setEqPreset(presetName);
+    final gains = eqPresets[presetName];
+    if (gains == null) return;
+    try {
+      final params = await _equalizer.parameters;
+      for (var i = 0; i < params.bands.length && i < gains.length; i++) {
+        final clamped = gains[i].clamp(params.minDecibels, params.maxDecibels);
+        await params.bands[i].setGain(clamped);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setBandGain(int bandIndex, double gainDb) async {
+    try {
+      final params = await _equalizer.parameters;
+      if (bandIndex >= 0 && bandIndex < params.bands.length) {
+        final clamped = gainDb.clamp(params.minDecibels, params.maxDecibels);
+        await params.bands[bandIndex].setGain(clamped);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setLoudnessGain(double gainDb) async {
+    await _storage.setLoudnessGainDb(gainDb);
+    try {
+      await _loudnessEnhancer.setEnabled(gainDb > 0.05);
+      await _loudnessEnhancer.setTargetGain(gainDb);
+    } catch (_) {}
+  }
+
+  Future<void> setPitch(double pitch) async {
+    await _storage.setPitch(pitch);
+    try {
+      await _player.setPitch(pitch);
+    } catch (_) {}
+  }
+
+  Future<void> setSpeed(double speed) async {
+    await _storage.setSpeed(speed);
+    try {
+      await _player.setSpeed(speed);
+    } catch (_) {}
+  }
+
+  void setSleepTimer(Duration? duration, {bool endOfTrack = false}) {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepAtEndOfTrack = endOfTrack;
+
+    if (endOfTrack) {
+      _sleepRemaining = null;
+      _sleepTimerController.add(null);
+      return;
+    }
+
+    if (duration == null || duration <= Duration.zero) {
+      _sleepRemaining = null;
+      _sleepTimerController.add(null);
+      return;
+    }
+
+    _sleepRemaining = duration;
+    _sleepTimerController.add(_sleepRemaining);
+
+    _sleepTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final current = _sleepRemaining;
+      if (current == null || current.inSeconds <= 1) {
+        timer.cancel();
+        _sleepTimer = null;
+        _sleepRemaining = null;
+        _sleepTimerController.add(null);
+        unawaited(pause());
+      } else {
+        _sleepRemaining = current - const Duration(seconds: 1);
+        _sleepTimerController.add(_sleepRemaining);
       }
     });
   }
@@ -276,8 +420,15 @@ class YTMusicAudioHandler extends BaseAudioHandler
   // Internal Stream Loading, Caching, Pre-buffering & Recovery
   // ---------------------------------------------------------------------------
 
+  static const Map<String, String> _streamHeaders = <String, String>{
+    'User-Agent':
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+  };
+
   Future<void> _loadAndPlayCurrent({
     bool forceRefresh = false,
+    bool useDirectFallback = false,
     Duration? resumePosition,
   }) async {
     final track = currentTrack;
@@ -298,20 +449,28 @@ class YTMusicAudioHandler extends BaseAudioHandler
       // Abort if user already skipped to another track while resolving.
       if (generation != _loadGeneration) return;
 
-      final cacheFile = await AudioCacheManager.getCacheFileForTrack(track.id);
-      if (generation != _loadGeneration) return;
+      final AudioSource source;
+      if (useDirectFallback) {
+        source = AudioSource.uri(
+          streamUri,
+          headers: _streamHeaders,
+        );
+      } else {
+        final cacheFile =
+            await AudioCacheManager.getCacheFileForTrack(track.id);
+        if (generation != _loadGeneration) return;
 
-      if (forceRefresh && await cacheFile.exists()) {
-        try {
-          await cacheFile.delete();
-        } catch (_) {}
+        if (forceRefresh) {
+          await _deleteCacheFiles(cacheFile);
+        }
+
+        // ignore: experimental_member_use
+        source = LockCachingAudioSource(
+          streamUri,
+          cacheFile: cacheFile,
+          headers: _streamHeaders,
+        );
       }
-
-      // ignore: experimental_member_use
-      final source = LockCachingAudioSource(
-        streamUri,
-        cacheFile: cacheFile,
-      );
 
       await _player.setAudioSource(
         source,
@@ -336,10 +495,23 @@ class YTMusicAudioHandler extends BaseAudioHandler
     }
   }
 
+  Future<void> _deleteCacheFiles(File cacheFile) async {
+    try {
+      if (await cacheFile.exists()) {
+        await cacheFile.delete();
+      }
+      final mimeFile = File('${cacheFile.path}.mime');
+      if (await mimeFile.exists()) {
+        await mimeFile.delete();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _handlePlaybackError(Object error) async {
     if (_isRecovering || currentTrack == null) return;
     if (_retryCount >= 2) {
-      _errorController.add('Playback failed: ${currentTrack!.title}');
+      final summary = friendlyErrorMessage(error);
+      _errorController.add('Playback failed ($summary): ${currentTrack!.title}');
       return;
     }
 
@@ -350,6 +522,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await _loadAndPlayCurrent(
         forceRefresh: true,
+        // Fall back to direct AudioSource.uri on retry to bypass local proxy issues.
+        useDirectFallback: _retryCount >= 1,
         resumePosition: resumePos > Duration.zero ? resumePos : null,
       );
     } finally {
@@ -358,6 +532,13 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   void _onTrackCompleted() {
+    if (_sleepAtEndOfTrack) {
+      _sleepAtEndOfTrack = false;
+      _sleepTimerController.add(null);
+      unawaited(pause());
+      return;
+    }
+
     if (_repeatMode == AudioServiceRepeatMode.one) {
       seek(Duration.zero).then((_) => play());
       return;
@@ -462,6 +643,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   Future<void> disposeHandler() async {
+    _sleepTimer?.cancel();
+    await _sleepTimerController.close();
     await _radioEnabledController.close();
     await _shuffleController.close();
     await _repeatController.close();

@@ -16,6 +16,11 @@ class StorageService {
   static const String _keyCacheLimitMb = 'cache_limit_mb';
   static const String _keyRadioAutoQueue = 'radio_auto_queue';
   static const String _keyHighQualityAudio = 'high_quality_audio';
+  static const String _keyEqEnabled = 'eq_enabled';
+  static const String _keyEqPreset = 'eq_preset';
+  static const String _keyLoudnessGainDb = 'loudness_gain_db';
+  static const String _keyPitch = 'playback_pitch';
+  static const String _keySpeed = 'playback_speed';
 
   late Box<dynamic> _likedBox;
   late Box<dynamic> _playlistsBox;
@@ -149,5 +154,36 @@ class StorageService {
 
   Future<void> setHighQualityAudio(bool enabled) async {
     await _settingsBox.put(_keyHighQualityAudio, enabled);
+  }
+
+  bool get eqEnabled => (_settingsBox.get(_keyEqEnabled) as bool?) ?? false;
+
+  Future<void> setEqEnabled(bool enabled) async {
+    await _settingsBox.put(_keyEqEnabled, enabled);
+  }
+
+  String get eqPreset => (_settingsBox.get(_keyEqPreset) as String?) ?? 'Flat';
+
+  Future<void> setEqPreset(String preset) async {
+    await _settingsBox.put(_keyEqPreset, preset);
+  }
+
+  double get loudnessGainDb =>
+      (_settingsBox.get(_keyLoudnessGainDb) as num?)?.toDouble() ?? 0.0;
+
+  Future<void> setLoudnessGainDb(double db) async {
+    await _settingsBox.put(_keyLoudnessGainDb, db.clamp(0.0, 15.0));
+  }
+
+  double get pitch => (_settingsBox.get(_keyPitch) as num?)?.toDouble() ?? 1.0;
+
+  Future<void> setPitch(double value) async {
+    await _settingsBox.put(_keyPitch, value.clamp(0.75, 1.25));
+  }
+
+  double get speed => (_settingsBox.get(_keySpeed) as num?)?.toDouble() ?? 1.0;
+
+  Future<void> setSpeed(double value) async {
+    await _settingsBox.put(_keySpeed, value.clamp(0.75, 1.5));
   }
 }

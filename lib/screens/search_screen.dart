@@ -2,9 +2,15 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/home_feed.dart';
 import '../models/search_result.dart';
+import '../models/track.dart';
 import '../providers/app_providers.dart';
+import '../services/retry_helper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/artwork_image.dart';
+import '../widgets/error_retry_view.dart';
+import '../widgets/glass_container.dart';
 import '../widgets/track_tile.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
@@ -38,64 +44,87 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final notifier = ref.read(searchControllerProvider.notifier);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Discover'),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                gradient: AppTheme.emeraldGlowGradient,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.graphic_eq_rounded,
+                color: Colors.black,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text('YTMusic'),
+          ],
+        ),
       ),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: TextField(
-              controller: _controller,
-              onChanged: notifier.onQueryChanged,
-              onSubmitted: notifier.submitSearch,
-              textInputAction: TextInputAction.search,
-              decoration: InputDecoration(
-                hintText: 'Songs, albums, or artists...',
-                hintStyle: const TextStyle(color: AppTheme.textSecondary),
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: searchState.query.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear_rounded),
-                        onPressed: () {
-                          _controller.clear();
-                          notifier.onQueryChanged('');
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: AppTheme.surfaceElevated,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
+            child: GlassContainer(
+              borderRadius: 14,
+              opacity: 0.65,
+              borderColor: AppTheme.accent.withValues(alpha: 0.25),
+              child: TextField(
+                controller: _controller,
+                onChanged: notifier.onQueryChanged,
+                onSubmitted: notifier.submitSearch,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search songs, albums, or artists...',
+                  hintStyle: const TextStyle(color: AppTheme.textSecondary),
+                  prefixIcon: const Icon(
+                    Icons.search_rounded,
+                    color: AppTheme.accentBright,
+                  ),
+                  suffixIcon: searchState.query.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear_rounded),
+                          onPressed: () {
+                            _controller.clear();
+                            notifier.onQueryChanged('');
+                          },
+                        )
+                      : null,
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 ),
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
               ),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: SearchCategory.values.map((category) {
-                final selected = searchState.category == category;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(category.label),
-                    selected: selected,
-                    onSelected: (_) => notifier.setCategory(category),
-                    selectedColor: AppTheme.accent.withValues(alpha: 0.28),
-                    backgroundColor: AppTheme.surface,
-                    side: BorderSide(
-                      color: selected ? AppTheme.accent : Colors.white12,
+          if (searchState.query.trim().isNotEmpty) ...[
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: SearchCategory.values.map((category) {
+                  final selected = searchState.category == category;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(category.label),
+                      selected: selected,
+                      onSelected: (_) => notifier.setCategory(category),
+                      selectedColor: AppTheme.accent.withValues(alpha: 0.28),
+                      backgroundColor: AppTheme.surface,
+                      side: BorderSide(
+                        color: selected ? AppTheme.accentBright : Colors.white12,
+                      ),
                     ),
-                  ),
-                );
-              }).toList(),
+                  );
+                }).toList(),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
           Expanded(
             child: _buildBody(searchState, history),
           ),
@@ -106,60 +135,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   Widget _buildBody(SearchState searchState, List<String> history) {
     if (searchState.query.trim().isEmpty) {
-      return _buildHistoryView(history);
+      return _buildHomeFeed(history);
     }
 
     if (searchState.isLoading) {
       return const Center(
-        child: CircularProgressIndicator(color: AppTheme.accent),
+        child: CircularProgressIndicator(color: AppTheme.accentBright),
       );
     }
 
     if (searchState.errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.wifi_off_rounded,
-                size: 48,
-                color: AppTheme.textSecondary,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                searchState.errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: () => ref
-                    .read(searchControllerProvider.notifier)
-                    .submitSearch(searchState.query),
-                child: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
+      return ErrorRetryView(
+        message: searchState.errorMessage!,
+        onRetry: () => ref
+            .read(searchControllerProvider.notifier)
+            .submitSearch(searchState.query),
       );
     }
 
     final results = searchState.results;
     if (results.isEmpty) {
-      return const Center(
-        child: Text(
-          'No results found',
-          style: TextStyle(color: AppTheme.textSecondary),
-        ),
+      return const ErrorRetryView(
+        icon: Icons.search_off_rounded,
+        message: 'No matching songs, albums, or artists found.',
       );
     }
 
     final handler = ref.read(audioHandlerProvider);
 
     return ListView(
-      padding: const EdgeInsets.only(bottom: 100),
+      padding: const EdgeInsets.only(bottom: 110),
       children: [
         if (results.artists.isNotEmpty) ...[
           const _SectionHeader(title: 'Artists'),
@@ -226,22 +231,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: album.thumbnailUrl.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: album.thumbnailUrl,
-                                  width: 124,
-                                  height: 124,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 256,
-                                )
-                              : Container(
-                                  width: 124,
-                                  height: 124,
-                                  color: AppTheme.surfaceElevated,
-                                  child: const Icon(Icons.album_rounded),
-                                ),
+                        ArtworkImage(
+                          url: album.thumbnailUrl,
+                          width: 124,
+                          height: 124,
+                          borderRadius: 12,
+                          fallbackIcon: Icons.album_rounded,
                         ),
                         const SizedBox(height: 6),
                         Text(
@@ -284,71 +279,307 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  Widget _buildHistoryView(List<String> history) {
-    if (history.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.graphic_eq_rounded,
-                size: 56,
-                color: AppTheme.textSecondary,
-              ),
-              SizedBox(height: 12),
-              Text(
-                'Search YouTube Music',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-              ),
-              SizedBox(height: 6),
-              Text(
-                'Find songs, albums, and artists or start an endless Radio queue.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+  Widget _buildHomeFeed(List<String> history) {
+    final feedAsync = ref.watch(homeFeedProvider);
+    final handler = ref.read(audioHandlerProvider);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text(
-              'Recent Searches',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+    return RefreshIndicator(
+      color: AppTheme.accentBright,
+      backgroundColor: AppTheme.surfaceElevated,
+      onRefresh: () async {
+        ref.invalidate(homeFeedProvider);
+        await ref.read(homeFeedProvider.future);
+      },
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 110),
+        children: [
+          if (history.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Recent Searches',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () =>
+                        ref.read(searchHistoryProvider.notifier).clear(),
+                    child: const Text(
+                      'Clear',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.accentBright,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-            TextButton(
-              onPressed: () =>
-                  ref.read(searchHistoryProvider.notifier).clear(),
-              child: const Text('Clear'),
+            SizedBox(
+              height: 40,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                itemCount: history.length,
+                itemBuilder: (context, index) {
+                  final q = history[index];
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: InputChip(
+                      label: Text(q, style: const TextStyle(fontSize: 12)),
+                      backgroundColor: AppTheme.surface,
+                      side: BorderSide(
+                        color: AppTheme.accent.withValues(alpha: 0.2),
+                      ),
+                      onPressed: () => _triggerQuickSearch(q),
+                      onDeleted: () =>
+                          ref.read(searchHistoryProvider.notifier).remove(q),
+                    ),
+                  );
+                },
+              ),
             ),
           ],
-        ),
-        ...history.map(
-          (query) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(
-              Icons.history_rounded,
-              color: AppTheme.textSecondary,
+          const _SectionHeader(title: 'Vibes'),
+          SizedBox(
+            height: 46,
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: HomeFeedData.vibes.length,
+              itemBuilder: (context, index) {
+                final vibe = HomeFeedData.vibes[index];
+                return Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: InkWell(
+                    onTap: () => _triggerQuickSearch(vibe.query),
+                    borderRadius: BorderRadius.circular(24),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(24),
+                        gradient: LinearGradient(
+                          colors: [
+                            AppTheme.accent.withValues(alpha: 0.28),
+                            AppTheme.surfaceElevated,
+                          ],
+                        ),
+                        border: Border.all(
+                          color: AppTheme.accent.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Center(
+                        child: Text(
+                          vibe.label,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
-            title: Text(query),
-            trailing: IconButton(
-              icon: const Icon(
-                Icons.close_rounded,
-                size: 18,
-                color: AppTheme.textSecondary,
+          ),
+          feedAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(
+                child: CircularProgressIndicator(color: AppTheme.accentBright),
               ),
-              onPressed: () =>
-                  ref.read(searchHistoryProvider.notifier).remove(query),
             ),
-            onTap: () => _triggerQuickSearch(query),
+            error: (err, _) => ErrorRetryView(
+              message:
+                  'Could not load discovery feed (${friendlyErrorMessage(err)})',
+              onRetry: () => ref.invalidate(homeFeedProvider),
+            ),
+            data: (feed) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (feed.quickPicks.isNotEmpty) ...[
+                  const _SectionHeader(title: 'Quick Picks'),
+                  ...feed.quickPicks.take(5).map(
+                        (track) => TrackTile(
+                          track: track,
+                          onTap: () => handler.playTrack(
+                            track,
+                            newQueue: feed.quickPicks,
+                          ),
+                        ),
+                      ),
+                ],
+                if (feed.latestHits.isNotEmpty)
+                  _HorizontalTrackCarousel(
+                    title: 'Latest Hits',
+                    tracks: feed.latestHits,
+                    onTapTrack: (t) =>
+                        handler.playTrack(t, newQueue: feed.latestHits),
+                  ),
+                if (feed.madeForYou.isNotEmpty)
+                  _HorizontalTrackCarousel(
+                    title: 'Made For You',
+                    tracks: feed.madeForYou,
+                    onTapTrack: (t) =>
+                        handler.playTrack(t, newQueue: feed.madeForYou),
+                  ),
+                const _SectionHeader(title: 'Discover by Genre'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: HomeFeedData.genres.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 2.8,
+                    ),
+                    itemBuilder: (context, index) {
+                      final genre = HomeFeedData.genres[index];
+                      return InkWell(
+                        onTap: () => _triggerQuickSearch(genre.query),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                index.isEven
+                                    ? AppTheme.accent.withValues(alpha: 0.25)
+                                    : const Color(0xFF0E3A23),
+                                AppTheme.surface,
+                              ],
+                            ),
+                            border: Border.all(
+                              color: AppTheme.accent.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                genre.label,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const Icon(
+                                Icons.play_circle_fill_rounded,
+                                color: AppTheme.accentBright,
+                                size: 22,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (feed.newAndNow.isNotEmpty)
+                  _HorizontalTrackCarousel(
+                    title: 'New & Now Hits',
+                    tracks: feed.newAndNow,
+                    onTapTrack: (t) =>
+                        handler.playTrack(t, newQueue: feed.newAndNow),
+                  ),
+                ...feed.extraSections.map(
+                  (section) => _HorizontalTrackCarousel(
+                    title: section.title,
+                    tracks: section.tracks,
+                    onTapTrack: (t) =>
+                        handler.playTrack(t, newQueue: section.tracks),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HorizontalTrackCarousel extends StatelessWidget {
+  const _HorizontalTrackCarousel({
+    required this.title,
+    required this.tracks,
+    required this.onTapTrack,
+  });
+
+  final String title;
+  final List<Track> tracks;
+  final ValueChanged<Track> onTapTrack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionHeader(title: title),
+        SizedBox(
+          height: 184,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: tracks.length,
+            itemBuilder: (context, index) {
+              final track = tracks[index];
+              return GestureDetector(
+                onTap: () => onTapTrack(track),
+                child: Container(
+                  width: 132,
+                  margin: const EdgeInsets.only(right: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ArtworkImage(
+                        url: track.artworkUrl,
+                        width: 132,
+                        height: 132,
+                        borderRadius: 14,
+                        memCacheWidth: 256,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -364,10 +595,10 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
       child: Text(
         title,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
       ),
     );
   }

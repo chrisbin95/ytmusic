@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/home_feed.dart';
 import '../models/search_result.dart';
 import '../models/track.dart';
+import 'retry_helper.dart';
 
 /// Lightweight YouTube Music InnerTube API client for categorized search
 /// (Songs, Albums, Artists) and Radio / Up Next queue generation.
@@ -57,19 +59,45 @@ class InnerTubeService {
       if (params != null) 'params': params,
     };
 
-    final response = await _client
-        .post(
-          Uri.parse('$_baseUrl/search?prettyPrint=false'),
-          headers: _headers,
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 10));
+    final response = await withRetry(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/search?prettyPrint=false'),
+            headers: _headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
 
     if (response.statusCode != 200) {
       throw Exception('InnerTube search failed (${response.statusCode})');
     }
 
     return compute(_parseSearchResponse, response.body);
+  }
+
+  /// Fetches YouTube Music home browse sections (`FEmusic_home`).
+  Future<List<HomeFeedSection>> browseHomeFeed() async {
+    final payload = <String, dynamic>{
+      'context': _context,
+      'browseId': 'FEmusic_home',
+    };
+
+    final response = await withRetry(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/browse?prettyPrint=false'),
+            headers: _headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
+
+    if (response.statusCode != 200) {
+      throw Exception('InnerTube home browse failed (${response.statusCode})');
+    }
+
+    return compute(_parseHomeBrowseResponse, response.body);
   }
 
   /// Fetches YouTube Music "Up Next / Radio" tracks for a given [videoId].
@@ -81,13 +109,15 @@ class InnerTubeService {
       'isAudioOnly': true,
     };
 
-    final response = await _client
-        .post(
-          Uri.parse('$_baseUrl/next?prettyPrint=false'),
-          headers: _headers,
-          body: jsonEncode(payload),
-        )
-        .timeout(const Duration(seconds: 10));
+    final response = await withRetry(
+      () => _client
+          .post(
+            Uri.parse('$_baseUrl/next?prettyPrint=false'),
+            headers: _headers,
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10)),
+    );
 
     if (response.statusCode != 200) {
       throw Exception('InnerTube radio failed (${response.statusCode})');
@@ -290,6 +320,90 @@ List<Track> _parseRadioResponse(String rawJson) {
 
   visit(decoded);
   return tracks;
+}
+
+List<HomeFeedSection> _parseHomeBrowseResponse(String rawJson) {
+  final decoded = jsonDecode(rawJson);
+  if (decoded is! Map<String, dynamic>) return const <HomeFeedSection>[];
+
+  final sections = <HomeFeedSection>[];
+
+  void visit(dynamic node) {
+    if (node is List<dynamic>) {
+      for (final item in node) {
+        visit(item);
+      }
+      return;
+    }
+    if (node is! Map<String, dynamic>) return;
+
+    final shelf = node['musicCarouselShelfRenderer'];
+    if (shelf is Map<String, dynamic>) {
+      final headerTitle = _extractRunsText(
+        shelf['header']?['musicCarouselShelfBasicHeaderRenderer']?['title'],
+      );
+      final contents = shelf['contents'] as List<dynamic>? ?? const <dynamic>[];
+      final tracks = <Track>[];
+      final seenIds = <String>{};
+
+      for (final item in contents) {
+        if (item is! Map<String, dynamic>) continue;
+        final twoRow = item['musicTwoRowItemRenderer'];
+        if (twoRow is Map<String, dynamic>) {
+          final videoId = twoRow['navigationEndpoint']?['watchEndpoint']
+              ?['videoId'] as String?;
+          if (videoId != null && videoId.isNotEmpty && seenIds.add(videoId)) {
+            final title = _extractRunsText(twoRow['title']);
+            final subtitle = _extractRunsText(twoRow['subtitle'])
+                .split(' • ')
+                .first
+                .trim();
+            final thumbs = _extractThumbnails(twoRow);
+            if (title.isNotEmpty) {
+              tracks.add(
+                Track(
+                  id: videoId,
+                  title: title,
+                  artist: subtitle.isNotEmpty ? subtitle : 'YouTube Music',
+                  thumbnailUrl: thumbs.$1,
+                  highResThumbnailUrl: thumbs.$2,
+                  duration: Duration.zero,
+                ),
+              );
+            }
+          }
+        }
+        final resp = item['musicResponsiveListItemRenderer'];
+        if (resp is Map<String, dynamic>) {
+          final tempSongs = <Track>[];
+          _extractListItemRenderer(
+            resp,
+            songs: tempSongs,
+            albums: <AlbumSummary>[],
+            artists: <ArtistSummary>[],
+            seenSongIds: seenIds,
+            seenAlbumIds: <String>{},
+            seenArtistIds: <String>{},
+          );
+          tracks.addAll(tempSongs);
+        }
+      }
+
+      if (headerTitle.isNotEmpty && tracks.isNotEmpty) {
+        sections.add(HomeFeedSection(title: headerTitle, tracks: tracks));
+      }
+      return;
+    }
+
+    for (final value in node.values) {
+      if (value is Map<String, dynamic> || value is List<dynamic>) {
+        visit(value);
+      }
+    }
+  }
+
+  visit(decoded);
+  return sections;
 }
 
 String _extractColumnText(List<dynamic> flexColumns, int index) {

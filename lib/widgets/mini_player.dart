@@ -1,11 +1,12 @@
 import 'package:audio_service/audio_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/app_providers.dart';
 import '../screens/now_playing_screen.dart';
 import '../theme/app_theme.dart';
+import 'artwork_image.dart';
+import 'glass_container.dart';
 
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
@@ -44,21 +45,12 @@ class MiniPlayer extends ConsumerWidget {
           _openNowPlaying(context);
         }
       },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 350),
+      child: GlassContainer(
         margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        decoration: BoxDecoration(
-          color: Color.lerp(AppTheme.surfaceElevated, tint, 0.35),
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.35),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
+        borderRadius: 16,
+        tintColor: Color.lerp(AppTheme.surfaceElevated, tint, 0.42),
+        borderColor: AppTheme.accent.withValues(alpha: 0.35),
+        opacity: 0.78,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -68,22 +60,11 @@ class MiniPlayer extends ConsumerWidget {
                 children: [
                   Hero(
                     tag: 'now_playing_artwork',
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: track.thumbnailUrl.isNotEmpty
-                          ? CachedNetworkImage(
-                              imageUrl: track.thumbnailUrl,
-                              width: 44,
-                              height: 44,
-                              fit: BoxFit.cover,
-                              memCacheWidth: 96,
-                            )
-                          : Container(
-                              width: 44,
-                              height: 44,
-                              color: AppTheme.surface,
-                              child: const Icon(Icons.music_note_rounded),
-                            ),
+                    child: ArtworkImage(
+                      url: track.thumbnailUrl,
+                      width: 44,
+                      height: 44,
+                      memCacheWidth: 96,
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -107,7 +88,7 @@ class MiniPlayer extends ConsumerWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            color: Colors.white70,
+                            color: AppTheme.textSecondary,
                             fontSize: 12,
                           ),
                         ),
@@ -122,7 +103,7 @@ class MiniPlayer extends ConsumerWidget {
                         height: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.5,
-                          color: Colors.white,
+                          color: AppTheme.accentBright,
                         ),
                       ),
                     )
@@ -133,6 +114,7 @@ class MiniPlayer extends ConsumerWidget {
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
                         size: 28,
+                        color: AppTheme.accentBright,
                       ),
                       onPressed: isPlaying ? handler.pause : handler.play,
                     ),
@@ -147,7 +129,8 @@ class MiniPlayer extends ConsumerWidget {
               value: progress,
               minHeight: 2.5,
               backgroundColor: Colors.white12,
-              valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(AppTheme.accentBright),
             ),
           ],
         ),

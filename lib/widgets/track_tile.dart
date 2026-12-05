@@ -1,10 +1,10 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/track.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
+import 'artwork_image.dart';
 import 'playlist_picker_sheet.dart';
 
 class TrackTile extends ConsumerWidget {
@@ -30,33 +30,31 @@ class TrackTile extends ConsumerWidget {
     return ListTile(
       onTap: onTap,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: SizedBox(
-          width: 52,
-          height: 52,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (track.thumbnailUrl.isNotEmpty)
-                CachedNetworkImage(
-                  imageUrl: track.thumbnailUrl,
-                  fit: BoxFit.cover,
-                  memCacheWidth: 128,
-                  errorWidget: (_, __, ___) => _artworkPlaceholder(),
-                )
-              else
-                _artworkPlaceholder(),
-              if (isCurrent)
-                Container(
+      leading: SizedBox(
+        width: 52,
+        height: 52,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ArtworkImage(
+              url: track.thumbnailUrl,
+              width: 52,
+              height: 52,
+              memCacheWidth: 128,
+            ),
+            if (isCurrent)
+              Container(
+                decoration: BoxDecoration(
                   color: Colors.black54,
-                  child: const Icon(
-                    Icons.equalizer_rounded,
-                    color: AppTheme.accent,
-                  ),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.accentBright, width: 1.5),
                 ),
-            ],
-          ),
+                child: const Icon(
+                  Icons.equalizer_rounded,
+                  color: AppTheme.accentBright,
+                ),
+              ),
+          ],
         ),
       ),
       title: Text(
@@ -65,7 +63,7 @@ class TrackTile extends ConsumerWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-          color: isCurrent ? AppTheme.accent : AppTheme.textPrimary,
+          color: isCurrent ? AppTheme.accentBright : AppTheme.textPrimary,
         ),
       ),
       subtitle: Text(
@@ -82,7 +80,7 @@ class TrackTile extends ConsumerWidget {
           IconButton(
             icon: Icon(
               isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: isLiked ? AppTheme.accent : AppTheme.textSecondary,
+              color: isLiked ? AppTheme.accentBright : AppTheme.textSecondary,
               size: 20,
             ),
             onPressed: () =>
@@ -156,16 +154,6 @@ class TrackTile extends ConsumerWidget {
               ],
             ),
         ],
-      ),
-    );
-  }
-
-  Widget _artworkPlaceholder() {
-    return Container(
-      color: AppTheme.surfaceElevated,
-      child: const Icon(
-        Icons.music_note_rounded,
-        color: AppTheme.textSecondary,
       ),
     );
   }

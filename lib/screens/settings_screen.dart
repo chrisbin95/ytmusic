@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/app_providers.dart';
 import '../services/cache_manager.dart';
 import '../theme/app_theme.dart';
+import '../widgets/audio_effects_sheet.dart';
+import '../widgets/sleep_timer_sheet.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -25,14 +27,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
+    final sleepRemaining = ref.watch(sleepTimerProvider).valueOrNull;
+    final handler = ref.read(audioHandlerProvider);
+
+    String sleepSubtitle;
+    if (sleepRemaining != null) {
+      final mins = sleepRemaining.inMinutes;
+      final secs = (sleepRemaining.inSeconds % 60).toString().padLeft(2, '0');
+      sleepSubtitle = 'Active: $mins:$secs remaining';
+    } else if (handler.sleepAtEndOfTrack) {
+      sleepSubtitle = 'Active: Stops at end of track';
+    } else {
+      sleepSubtitle = 'Off';
+    }
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Settings'),
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
         children: [
+          const _SettingsSectionTitle('Audio Effects & Sleep Timer'),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(
+                    Icons.equalizer_rounded,
+                    color: AppTheme.accentBright,
+                  ),
+                  title: const Text('Equalizer, Loudness & Pitch'),
+                  subtitle: Text(
+                    settings.eqEnabled
+                        ? 'EQ: ${settings.eqPreset} • Pitch: ${settings.pitch.toStringAsFixed(2)}x'
+                        : 'EQ: Off • Pitch: ${settings.pitch.toStringAsFixed(2)}x',
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showAudioEffectsSheet(context),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(
+                    Icons.bedtime_rounded,
+                    color: AppTheme.accentBright,
+                  ),
+                  title: const Text('Sleep Timer'),
+                  subtitle: Text(
+                    sleepSubtitle,
+                    style: const TextStyle(color: AppTheme.textSecondary),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showSleepTimerSheet(context),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
           const _SettingsSectionTitle('Playback & Radio'),
           Card(
             child: Column(
@@ -125,7 +178,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       Text(
                         '${settings.cacheLimitMb} MB',
                         style: const TextStyle(
-                          color: AppTheme.accent,
+                          color: AppTheme.accentBright,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -141,7 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         notifier.setCacheLimitMb(value.round()),
                   ),
                   const Text(
-                    'Audio streams are temporarily cached via LockCachingAudioSource to eliminate playback jitter and enable instant seeking.',
+                    'Audio streams are temporarily cached via LockCachingAudioSource with automatic direct-stream fallback on Android.',
                     style: TextStyle(
                       fontSize: 12,
                       color: AppTheme.textSecondary,

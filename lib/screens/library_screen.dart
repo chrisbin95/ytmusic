@@ -1,10 +1,10 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/playlist.dart';
 import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/artwork_image.dart';
 import '../widgets/track_tile.dart';
 
 class LibraryScreen extends ConsumerWidget {
@@ -16,6 +16,7 @@ class LibraryScreen extends ConsumerWidget {
     final playlists = ref.watch(playlistsProvider);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Your Library'),
         actions: [
@@ -27,7 +28,7 @@ class LibraryScreen extends ConsumerWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
         children: [
           _LikedSongsCard(
             count: likedTracks.length,
@@ -57,15 +58,18 @@ class LibraryScreen extends ConsumerWidget {
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
-                color: AppTheme.surface,
-                borderRadius: BorderRadius.circular(14),
+                color: AppTheme.surface.withValues(alpha: 0.78),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: AppTheme.accent.withValues(alpha: 0.16),
+                ),
               ),
               child: const Column(
                 children: [
                   Icon(
                     Icons.library_music_rounded,
                     size: 40,
-                    color: AppTheme.textSecondary,
+                    color: AppTheme.accentBright,
                   ),
                   SizedBox(height: 10),
                   Text(
@@ -93,23 +97,12 @@ class LibraryScreen extends ConsumerWidget {
                     horizontal: 14,
                     vertical: 6,
                   ),
-                  leading: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: playlist.coverUrl != null &&
-                            playlist.coverUrl!.isNotEmpty
-                        ? CachedNetworkImage(
-                            imageUrl: playlist.coverUrl!,
-                            width: 52,
-                            height: 52,
-                            fit: BoxFit.cover,
-                            memCacheWidth: 128,
-                          )
-                        : Container(
-                            width: 52,
-                            height: 52,
-                            color: AppTheme.surfaceElevated,
-                            child: const Icon(Icons.queue_music_rounded),
-                          ),
+                  leading: ArtworkImage(
+                    url: playlist.coverUrl ?? '',
+                    width: 52,
+                    height: 52,
+                    memCacheWidth: 128,
+                    fallbackIcon: Icons.queue_music_rounded,
                   ),
                   title: Text(
                     playlist.name,
@@ -197,10 +190,17 @@ class _LikedSongsCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
           gradient: const LinearGradient(
-            colors: [Color(0xFF4F1D6D), Color(0xFFFF2E54)],
+            colors: [Color(0xFF0A4726), Color(0xFF1DB954)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
+          boxShadow: [
+            BoxShadow(
+              color: AppTheme.accent.withValues(alpha: 0.25),
+              blurRadius: 18,
+              offset: const Offset(0, 6),
+            ),
+          ],
         ),
         child: Row(
           children: [
@@ -208,7 +208,7 @@ class _LikedSongsCard extends StatelessWidget {
               width: 52,
               height: 52,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
+                color: Colors.black.withValues(alpha: 0.28),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
@@ -275,7 +275,7 @@ class _LikedSongsScreen extends ConsumerWidget {
               ),
             )
           : ListView.builder(
-              padding: const EdgeInsets.only(bottom: 100),
+              padding: const EdgeInsets.only(bottom: 110),
               itemCount: tracks.length,
               itemBuilder: (context, index) {
                 final track = tracks[index];
@@ -328,12 +328,12 @@ class _PlaylistDetailScreen extends ConsumerWidget {
       body: tracks.isEmpty
           ? const Center(
               child: Text(
-                'Add songs from Search or Now Playing.',
+                'Add songs from Discover or Now Playing.',
                 style: TextStyle(color: AppTheme.textSecondary),
               ),
             )
           : ListView.builder(
-              padding: const EdgeInsets.only(bottom: 100),
+              padding: const EdgeInsets.only(bottom: 110),
               itemCount: tracks.length,
               itemBuilder: (context, index) {
                 final track = tracks[index];
