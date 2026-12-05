@@ -46,6 +46,8 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      fontFamily: 'Poppins',
+      fontFamilyFallback: const <String>['Noto Sans', 'Roboto', 'sans-serif'],
       colorScheme: colorScheme,
       scaffoldBackgroundColor: background,
       appBarTheme: const AppBarTheme(
@@ -54,6 +56,8 @@ class AppTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: 'Poppins',
+          fontFamilyFallback: <String>['Noto Sans', 'Roboto', 'sans-serif'],
           color: textPrimary,
           fontSize: 22,
           fontWeight: FontWeight.w700,
