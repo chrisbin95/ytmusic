@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
@@ -8,26 +7,30 @@ import 'package:just_audio/just_audio.dart';
 
 import '../models/track.dart';
 import 'cache_manager.dart';
+import 'media/media_contracts.dart';
 import 'retry_helper.dart';
 import 'storage_service.dart';
-import 'youtube_service.dart';
 
-/// Background audio service handler backed by `just_audio` (ExoPlayer) and
-/// `LockCachingAudioSource` for zero-jitter playback, automatic stream URL
-/// refresh on transient network errors, pre-buffering, and Bluetooth AVRCP /
-/// lock-screen media controls.
+/// Background audio service handler backed by `just_audio` (ExoPlayer) for
+/// direct HTTPS streaming, signed-URL expiry refresh, pre-resolution, and
+/// Bluetooth AVRCP / lock-screen media controls.
 class YTMusicAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   YTMusicAudioHandler({
-    required YouTubeService youtubeService,
+    required MediaCatalogProvider catalogProvider,
+    required StreamResolver streamResolver,
     required StorageService storage,
-  })  : _yt = youtubeService,
+    void Function(void Function(String message) logger)? bindProviderLog,
+  })  : _catalog = catalogProvider,
+        _resolver = streamResolver,
         _storage = storage,
         _radioEnabled = storage.radioAutoQueue {
+    bindProviderLog?.call(_addLog);
     _init();
   }
 
-  final YouTubeService _yt;
+  final MediaCatalogProvider _catalog;
+  final StreamResolver _resolver;
   final StorageService _storage;
   final AndroidEqualizer _equalizer = AndroidEqualizer();
   final AndroidLoudnessEnhancer _loudnessEnhancer = AndroidLoudnessEnhancer();
@@ -49,8 +52,9 @@ class YTMusicAudioHandler extends BaseAudioHandler
   bool _isRecovering = false;
   int _retryCount = 0;
   int _loadGeneration = 0;
-  String? _lastResolvedClient;
-  final Set<String> _excludedClientsForCurrent = <String>{};
+  CancellationToken? _activeLoadToken;
+  String? _activeStatus;
+  bool _refreshedForCurrent = false;
 
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
@@ -71,7 +75,9 @@ class YTMusicAudioHandler extends BaseAudioHandler
     final now = DateTime.now();
     final ts =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
-    _diagnosticLogs.add('[$ts] $message');
+    final sanitized =
+        message.replaceAll(RegExp(r'https?://[^\s]+'), '[redacted-url]');
+    _diagnosticLogs.add('[$ts] $sanitized');
     if (_diagnosticLogs.length > 40) {
       _diagnosticLogs.removeAt(0);
     }
@@ -110,13 +116,25 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Stream<Duration> get bufferedPositionStream => _player.bufferedPositionStream;
   Stream<Duration?> get durationStream => _player.durationStream;
 
+  bool get isPlaybackConfirmed =>
+      _player.playing &&
+      _player.processingState == ProcessingState.ready &&
+      _player.position > Duration.zero;
+
   Track? get currentTrack =>
       (_currentIndex >= 0 && _currentIndex < _queueTracks.length)
           ? _queueTracks[_currentIndex]
           : null;
 
+  void _setStatus(String? status) {
+    if (_activeStatus == status) return;
+    _activeStatus = status;
+    if (!_statusController.isClosed) {
+      _statusController.add(status);
+    }
+  }
+
   void _init() {
-    _yt.onLog = _addLog;
     _player.playbackEventStream.listen(
       _broadcastState,
       onError: (Object error, StackTrace stackTrace) {
@@ -129,6 +147,14 @@ class YTMusicAudioHandler extends BaseAudioHandler
       _addLog('processingState -> $state (playing=${_player.playing})');
       if (state == ProcessingState.completed) {
         _onTrackCompleted();
+      }
+    });
+
+    _player.positionStream.listen((pos) {
+      if (_player.playing &&
+          _player.processingState == ProcessingState.ready &&
+          pos > Duration.zero) {
+        _setStatus(null);
       }
     });
 
@@ -473,66 +499,52 @@ class YTMusicAudioHandler extends BaseAudioHandler
 
   Future<void> _loadAndPlayCurrent({
     bool forceRefresh = false,
-    bool useDownloadFallback = false,
     Duration? resumePosition,
   }) async {
     final track = currentTrack;
     if (track == null) return;
 
     final generation = ++_loadGeneration;
+    _activeLoadToken?.cancel();
+    final token = CancellationToken();
+    _activeLoadToken = token;
+
     if (!forceRefresh) {
       _retryCount = 0;
-      _excludedClientsForCurrent.clear();
-      _lastResolvedClient = null;
+      _refreshedForCurrent = false;
     }
 
     mediaItem.add(track.toMediaItem());
-    _statusController.add('Resolving stream...');
-    _addLog('Loading "${track.title}" (${track.id}) fallback=$useDownloadFallback');
+    _setStatus('Resolving stream...');
+    _addLog('Loading "${track.title}" (${track.id}) forceRefresh=$forceRefresh');
     _broadcastState(_player.playbackEvent);
 
     try {
-      final cacheFile = await AudioCacheManager.getCacheFileForTrack(track.id);
-      if (generation != _loadGeneration) return;
+      var resolved = await _resolver.resolveStream(
+        track.id,
+        forceRefresh: forceRefresh,
+        cancellationToken: token,
+      );
+      if (generation != _loadGeneration || token.isCancelled) return;
 
-      if (forceRefresh) {
-        await _deleteCacheFiles(cacheFile);
-      }
-
-      final AudioSource source;
-      if (!forceRefresh &&
-          await cacheFile.exists() &&
-          await cacheFile.length() > 16384) {
-        source = AudioSource.file(cacheFile.path);
-      } else {
-        final resolved = await _yt.getAudioStream(
+      if (resolved.isExpired) {
+        _addLog('Resolved URL expired, refreshing...');
+        resolved = await _resolver.resolveStream(
           track.id,
-          forceRefresh: forceRefresh,
-          excludedClients: _excludedClientsForCurrent,
+          forceRefresh: true,
+          cancellationToken: token,
         );
-        if (generation != _loadGeneration) return;
-        _lastResolvedClient = resolved.clientLabel;
-
-        if (useDownloadFallback) {
-          _statusController.add('Buffering audio stream...');
-          _addLog('Downloading stream (${resolved.clientLabel}) to cache...');
-          await _yt
-              .downloadStreamToFile(resolved, cacheFile)
-              .timeout(const Duration(seconds: 25));
-          if (generation != _loadGeneration) return;
-          _addLog('Downloaded ${await cacheFile.length()} bytes');
-          source = AudioSource.file(cacheFile.path);
-        } else {
-          _statusController.add('Connecting...');
-          _addLog(
-            'Setting URI source (${resolved.clientLabel}, headers=${resolved.headers.keys.toList()})',
-          );
-          source = AudioSource.uri(
-            resolved.url,
-            headers: resolved.headers.isEmpty ? null : resolved.headers,
-          );
-        }
+        if (generation != _loadGeneration || token.isCancelled) return;
       }
+
+      _setStatus('Connecting...');
+      _addLog(
+        'Setting URI source (${resolved.mimeType}, range=${resolved.supportsRange})',
+      );
+      final source = AudioSource.uri(
+        resolved.url,
+        headers: resolved.headers.isEmpty ? null : resolved.headers,
+      );
 
       await _player.setVolume(1.0);
 
@@ -542,67 +554,79 @@ class YTMusicAudioHandler extends BaseAudioHandler
             initialPosition: resumePosition ?? Duration.zero,
           )
           .timeout(const Duration(seconds: 12));
-      if (generation != _loadGeneration) return;
-      _addLog('setAudioSource ready (dur=$dur)');
+      if (generation != _loadGeneration || token.isCancelled) return;
+      _addLog('setAudioSource returned (dur=$dur)');
 
-      _statusController.add(null);
+      _setStatus('Buffering audio stream...');
       unawaited(_player.play());
       _retryCount = 0;
 
-      // Pre-buffer next track & enforce disk cache limit in background.
+      // Pre-resolve next track URLs in memory without writing audio files.
       _prebufferUpcoming();
-      unawaited(
-        AudioCacheManager.enforceLimit(
-          limitMb: _storage.cacheLimitMb,
-          activeTrackId: track.id,
-        ),
-      );
+    } on StreamResolutionException catch (e) {
+      if (generation != _loadGeneration || e.kind == StreamFailureKind.cancelled) {
+        return;
+      }
+      _addLog('StreamResolutionException: $e');
+      await _handlePlaybackError(e);
     } catch (e) {
-      if (generation != _loadGeneration) return;
+      if (generation != _loadGeneration || token.isCancelled) return;
       _addLog('_loadAndPlayCurrent catch: $e');
       await _handlePlaybackError(e);
     }
   }
 
-  Future<void> _deleteCacheFiles(File cacheFile) async {
-    try {
-      if (await cacheFile.exists()) {
-        await cacheFile.delete();
-      }
-      final mimeFile = File('${cacheFile.path}.mime');
-      if (await mimeFile.exists()) {
-        await mimeFile.delete();
-      }
-      final partFile = File('${cacheFile.path}.part');
-      if (await partFile.exists()) {
-        await partFile.delete();
-      }
-    } catch (_) {}
-  }
-
   Future<void> _handlePlaybackError(Object error) async {
     if (_isRecovering || currentTrack == null) return;
-    if (_lastResolvedClient != null) {
-      _excludedClientsForCurrent.add(_lastResolvedClient!);
-      _addLog('Excluding failed client: $_lastResolvedClient');
+
+    // Legacy YouTube IDs or unavailable tracks fail cleanly without deleting Hive data.
+    if (error is StreamResolutionException &&
+        (error.kind == StreamFailureKind.unavailable ||
+            error.kind == StreamFailureKind.unauthorized ||
+            error.kind == StreamFailureKind.unsupportedFormat ||
+            error.kind == StreamFailureKind.invalidUri ||
+            error.kind == StreamFailureKind.cancelled)) {
+      final msg = error.kind == StreamFailureKind.unavailable
+          ? 'Track unavailable on Audius'
+          : friendlyErrorMessage(error);
+      _setStatus('Error: $msg');
+      _errorController.add('$msg: ${currentTrack!.title}');
+      return;
     }
 
-    if (_retryCount >= 3) {
+    // Allow a single signed-URL refresh on 403/expiry or ExoPlayer Source error.
+    final isPossibleExpiredUrl = (error is StreamResolutionException &&
+            error.kind == StreamFailureKind.forbidden) ||
+        error.toString().toLowerCase().contains('source error');
+
+    if (isPossibleExpiredUrl && _refreshedForCurrent) {
       final summary = friendlyErrorMessage(error);
-      _statusController.add('Error: $summary');
+      _setStatus('Error: $summary');
+      _errorController.add('Playback failed ($summary): ${currentTrack!.title}');
+      return;
+    }
+
+    if (!isPossibleExpiredUrl && (!isTransientError(error) || _retryCount >= 2)) {
+      final summary = friendlyErrorMessage(error);
+      _setStatus('Error: $summary');
       _errorController.add('Playback failed ($summary): ${currentTrack!.title}');
       return;
     }
 
     _isRecovering = true;
     _retryCount++;
+    if (isPossibleExpiredUrl) {
+      _refreshedForCurrent = true;
+    }
     try {
       final resumePos = _player.position;
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final delay = computeRetryDelay(
+        baseDelay: Duration(milliseconds: 300 * _retryCount),
+        retryAfter: error is StreamResolutionException ? error.retryAfter : null,
+      );
+      await Future<void>.delayed(delay);
       await _loadAndPlayCurrent(
         forceRefresh: true,
-        // Try other clients via URI streaming first; fall back to file download last.
-        useDownloadFallback: _retryCount >= 3,
         resumePosition: resumePos > Duration.zero ? resumePos : null,
       );
     } finally {
@@ -640,12 +664,18 @@ class YTMusicAudioHandler extends BaseAudioHandler
     final nextIndex = _currentIndex + 1;
     if (nextIndex < _queueTracks.length) {
       final nextTrack = _queueTracks[nextIndex];
-      unawaited(_yt.getAudioStreamUrl(nextTrack.id).catchError((_) => Uri()));
+      unawaited(
+        _resolver.resolveStream(nextTrack.id).then<void>((_) {}, onError: (_) {}),
+      );
     }
     final secondIndex = _currentIndex + 2;
     if (secondIndex < _queueTracks.length) {
       final secondTrack = _queueTracks[secondIndex];
-      unawaited(_yt.getAudioStreamUrl(secondTrack.id).catchError((_) => Uri()));
+      unawaited(
+        _resolver
+            .resolveStream(secondTrack.id)
+            .then<void>((_) {}, onError: (_) {}),
+      );
     }
   }
 
@@ -662,7 +692,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
     if (_isFetchingRadio) return;
     _isFetchingRadio = true;
     try {
-      final related = await _yt.getRadioTracks(seedTrack);
+      final related = await _catalog.getRelatedTracks(seedTrack);
       final existingIds = _queueTracks.map((t) => t.id).toSet();
       final additions =
           related.where((t) => !existingIds.contains(t.id)).toList();
@@ -722,7 +752,9 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   Future<void> disposeHandler() async {
+    _activeLoadToken?.cancel();
     _sleepTimer?.cancel();
+    await AudioCacheManager.purgeSessionCache();
     await _sleepTimerController.close();
     await _statusController.close();
     await _radioEnabledController.close();

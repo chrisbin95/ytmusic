@@ -6,8 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'providers/app_providers.dart';
 import 'screens/home_shell.dart';
 import 'services/audio_handler.dart';
+import 'services/cache_manager.dart';
+import 'services/media/audius_media_provider.dart';
 import 'services/storage_service.dart';
-import 'services/youtube_service.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -21,11 +22,17 @@ Future<void> main() async {
   final storageService = StorageService();
   await storageService.init();
 
-  final youtubeService = YouTubeService(storage: storageService);
+  // Purge any residual session-scoped audio cache files from prior runs
+  // without touching Hive user data (liked tracks, playlists, search history).
+  await AudioCacheManager.purgeSessionCache();
+
+  final audiusProvider = AudiusMediaProvider();
   final audioHandler = await AudioService.init(
     builder: () => YTMusicAudioHandler(
-      youtubeService: youtubeService,
+      catalogProvider: audiusProvider,
+      streamResolver: audiusProvider,
       storage: storageService,
+      bindProviderLog: (logger) => audiusProvider.onLog = logger,
     ),
     config: const AudioServiceConfig(
       androidNotificationChannelId: 'com.chrisbin95.ytmusic.channel.audio',
@@ -39,7 +46,7 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         storageServiceProvider.overrideWithValue(storageService),
-        youtubeServiceProvider.overrideWithValue(youtubeService),
+        audiusMediaProvider.overrideWithValue(audiusProvider),
         audioHandlerProvider.overrideWithValue(audioHandler),
       ],
       child: const YTMusicApp(),

@@ -12,9 +12,10 @@ import '../models/search_result.dart';
 import '../models/track.dart';
 import '../services/audio_handler.dart';
 import '../services/cache_manager.dart';
+import '../services/media/audius_media_provider.dart';
+import '../services/media/media_contracts.dart';
 import '../services/retry_helper.dart';
 import '../services/storage_service.dart';
-import '../services/youtube_service.dart';
 
 // =============================================================================
 // Core Service Providers
@@ -26,11 +27,23 @@ final storageServiceProvider = Provider<StorageService>((ref) {
   );
 });
 
-final youtubeServiceProvider = Provider<YouTubeService>((ref) {
-  final service = YouTubeService(storage: ref.watch(storageServiceProvider));
-  ref.onDispose(service.dispose);
-  return service;
+final audiusMediaProvider = Provider<AudiusMediaProvider>((ref) {
+  final provider = AudiusMediaProvider();
+  ref.onDispose(provider.dispose);
+  return provider;
 });
+
+final mediaCatalogProvider = Provider<MediaCatalogProvider>(
+  (ref) => ref.watch(audiusMediaProvider),
+);
+
+final mediaSearchProvider = Provider<MediaSearchProvider>(
+  (ref) => ref.watch(audiusMediaProvider),
+);
+
+final streamResolverProvider = Provider<StreamResolver>(
+  (ref) => ref.watch(audiusMediaProvider),
+);
 
 final audioHandlerProvider = Provider<YTMusicAudioHandler>((ref) {
   throw UnimplementedError(
@@ -109,12 +122,12 @@ final sleepTimerProvider = StreamProvider<Duration?>((ref) async* {
 // =============================================================================
 
 final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
-  final yt = ref.watch(youtubeServiceProvider);
+  final catalog = ref.watch(mediaCatalogProvider);
   final storage = ref.read(storageServiceProvider);
   final liked = storage.getLikedTracks();
   final history = storage.getSearchHistory();
 
-  return yt.getHomeFeed(
+  return catalog.getHomeFeed(
     seedTrack: liked.isNotEmpty ? liked.first : null,
     recentQuery: history.isNotEmpty ? history.first : null,
   );
@@ -123,8 +136,8 @@ final homeFeedProvider = FutureProvider<HomeFeedData>((ref) async {
 final suggestedForYouProvider = FutureProvider<List<Track>>((ref) async {
   final liked = ref.watch(likedTracksProvider);
   if (liked.isEmpty) return const <Track>[];
-  final yt = ref.watch(youtubeServiceProvider);
-  return yt.getSuggestedForLiked(liked);
+  final catalog = ref.watch(mediaCatalogProvider);
+  return catalog.getSuggestedForLiked(liked);
 });
 
 // =============================================================================
@@ -358,7 +371,7 @@ class SearchNotifier extends Notifier<SearchState> {
         await ref.read(searchHistoryProvider.notifier).add(query);
       }
       final results = await ref
-          .read(youtubeServiceProvider)
+          .read(mediaSearchProvider)
           .search(query, category: category);
       if (requestId != _requestId) return;
       state = state.copyWith(
