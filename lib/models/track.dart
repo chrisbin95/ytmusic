@@ -1,5 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 
+import '../services/media/media_contracts.dart';
+
 /// Immutable representation of a playable audio track.
 class Track {
   const Track({
@@ -10,6 +12,7 @@ class Track {
     required this.duration,
     this.album = '',
     this.highResThumbnailUrl,
+    this.providerId = 'audius',
   });
 
   final String id;
@@ -19,6 +22,13 @@ class Track {
   final String thumbnailUrl;
   final String? highResThumbnailUrl;
   final Duration duration;
+  final String providerId;
+
+  MediaProviderId get provider => MediaProviderId.fromId(providerId);
+
+  PlaybackCapabilities get capabilities => provider == MediaProviderId.youtube
+      ? PlaybackCapabilities.youtubeEmbedded
+      : PlaybackCapabilities.audius;
 
   String get artworkUrl => highResThumbnailUrl ?? thumbnailUrl;
 
@@ -40,12 +50,15 @@ class Track {
       id: id,
       title: title,
       artist: artist,
-      album: album.isNotEmpty ? album : 'YouTube Music',
+      album: album.isNotEmpty
+          ? album
+          : (provider == MediaProviderId.youtube ? 'YouTube' : 'Audius'),
       duration: duration > Duration.zero ? duration : null,
       artUri: artworkUrl.isNotEmpty ? Uri.tryParse(artworkUrl) : null,
       extras: <String, dynamic>{
         'thumbnailUrl': thumbnailUrl,
         'highResThumbnailUrl': highResThumbnailUrl,
+        'providerId': providerId,
       },
     );
   }
@@ -63,6 +76,7 @@ class Track {
           (item.extras?['highResThumbnailUrl'] as String?) ??
               item.artUri?.toString(),
       duration: item.duration ?? Duration.zero,
+      providerId: (item.extras?['providerId'] as String?) ?? 'audius',
     );
   }
 
@@ -75,6 +89,7 @@ class Track {
       'thumbnailUrl': thumbnailUrl,
       'highResThumbnailUrl': highResThumbnailUrl,
       'durationMs': duration.inMilliseconds,
+      'providerId': providerId,
     };
   }
 
@@ -87,6 +102,8 @@ class Track {
       thumbnailUrl: map['thumbnailUrl'] as String? ?? '',
       highResThumbnailUrl: map['highResThumbnailUrl'] as String?,
       duration: Duration(milliseconds: (map['durationMs'] as int?) ?? 0),
+      // Legacy Hive records without providerId are preserved as YouTube tracks.
+      providerId: (map['providerId'] as String?) ?? 'youtube',
     );
   }
 
@@ -98,6 +115,7 @@ class Track {
     String? thumbnailUrl,
     String? highResThumbnailUrl,
     Duration? duration,
+    String? providerId,
   }) {
     return Track(
       id: id ?? this.id,
@@ -107,6 +125,7 @@ class Track {
       thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
       highResThumbnailUrl: highResThumbnailUrl ?? this.highResThumbnailUrl,
       duration: duration ?? this.duration,
+      providerId: providerId ?? this.providerId,
     );
   }
 

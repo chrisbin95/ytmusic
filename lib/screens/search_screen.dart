@@ -5,12 +5,14 @@ import '../models/home_feed.dart';
 import '../models/search_result.dart';
 import '../models/track.dart';
 import '../providers/app_providers.dart';
+import '../services/media/media_contracts.dart';
 import '../services/retry_helper.dart';
 import '../theme/app_theme.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/error_retry_view.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/track_tile.dart';
+import 'now_playing_screen.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key});
@@ -44,9 +46,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     ref.read(searchControllerProvider.notifier).submitSearch(query);
   }
 
+  Future<void> _onTrackTapped(Track track, List<Track> queue) async {
+    _unfocusSearch();
+    final handler = ref.read(audioHandlerProvider);
+    if (track.provider == MediaProviderId.youtube) {
+      await handler.pause();
+      ref.read(activeYouTubeTrackProvider.notifier).select(track);
+      if (mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const NowPlayingScreen()),
+        );
+      }
+      return;
+    }
+    ref.read(activeYouTubeTrackProvider.notifier).clear();
+    await handler.playTrack(track, newQueue: queue);
+  }
+
   @override
   Widget build(BuildContext context) {
     final searchState = ref.watch(searchControllerProvider);
+    final activeProvider = ref.watch(activeSearchProviderProvider);
     final history = ref.watch(searchHistoryProvider);
     final notifier = ref.read(searchControllerProvider.notifier);
 
@@ -126,7 +146,53 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
           ),
-          if (searchState.query.trim().isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: MediaProviderId.values.map((provider) {
+                final selected = activeProvider == provider;
+                final isYoutube = provider == MediaProviderId.youtube;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    avatar: Icon(
+                      isYoutube
+                          ? Icons.ondemand_video_rounded
+                          : Icons.graphic_eq_rounded,
+                      size: 16,
+                      color: selected ? AppTheme.accentBright : Colors.white70,
+                    ),
+                    label: Text(
+                      isYoutube ? 'YouTube • Video' : 'Audius • Background',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                    selected: selected,
+                    showCheckmark: false,
+                    onSelected: (_) {
+                      ref
+                          .read(activeSearchProviderProvider.notifier)
+                          .select(provider);
+                      if (searchState.query.trim().isNotEmpty) {
+                        notifier.submitSearch(searchState.query);
+                      }
+                    },
+                    selectedColor: AppTheme.accent.withValues(alpha: 0.35),
+                    backgroundColor: AppTheme.surface,
+                    side: BorderSide(
+                      color: selected ? AppTheme.accentBright : Colors.white12,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          if (searchState.query.trim().isNotEmpty &&
+              activeProvider == MediaProviderId.audius) ...[
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -208,8 +274,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         message: 'No matching songs, albums, or artists found.',
       );
     }
-
-    final handler = ref.read(audioHandlerProvider);
 
     return CustomScrollView(
       slivers: [
@@ -341,7 +405,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               final track = results.songs[index];
               return TrackTile(
                 track: track,
-                onTap: () => handler.playTrack(track, newQueue: results.songs),
+                onTap: () => _onTrackTapped(track, results.songs),
               );
             },
           ),
@@ -354,7 +418,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildHomeFeed(List<String> history) {
     final feedAsync = ref.watch(homeFeedProvider);
     final suggestedAsync = ref.watch(suggestedForYouProvider);
-    final handler = ref.read(audioHandlerProvider);
 
     return RefreshIndicator(
       color: AppTheme.accentBright,
@@ -472,8 +535,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 : _HorizontalTrackCarousel(
                     title: 'Suggested for you',
                     tracks: suggested,
-                    onTapTrack: (t) =>
-                        handler.playTrack(t, newQueue: suggested),
+                    onTapTrack: (t) => _onTrackTapped(t, suggested),
                   ),
             orElse: () => const SizedBox.shrink(),
           ),
@@ -497,10 +559,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ...feed.quickPicks.take(5).map(
                         (track) => TrackTile(
                           track: track,
-                          onTap: () => handler.playTrack(
-                            track,
-                            newQueue: feed.quickPicks,
-                          ),
+                          onTap: () => _onTrackTapped(track, feed.quickPicks),
                         ),
                       ),
                 ],
@@ -508,15 +567,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   _HorizontalTrackCarousel(
                     title: 'Latest Hits',
                     tracks: feed.latestHits,
-                    onTapTrack: (t) =>
-                        handler.playTrack(t, newQueue: feed.latestHits),
+                    onTapTrack: (t) => _onTrackTapped(t, feed.latestHits),
                   ),
                 if (feed.madeForYou.isNotEmpty)
                   _HorizontalTrackCarousel(
                     title: 'Made For You',
                     tracks: feed.madeForYou,
-                    onTapTrack: (t) =>
-                        handler.playTrack(t, newQueue: feed.madeForYou),
+                    onTapTrack: (t) => _onTrackTapped(t, feed.madeForYou),
                   ),
                 const _SectionHeader(title: 'Discover by Genre'),
                 Padding(
@@ -581,15 +638,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   _HorizontalTrackCarousel(
                     title: 'New & Now Hits',
                     tracks: feed.newAndNow,
-                    onTapTrack: (t) =>
-                        handler.playTrack(t, newQueue: feed.newAndNow),
+                    onTapTrack: (t) => _onTrackTapped(t, feed.newAndNow),
                   ),
                 ...feed.extraSections.map(
                   (section) => _HorizontalTrackCarousel(
                     title: section.title,
                     tracks: section.tracks,
-                    onTapTrack: (t) =>
-                        handler.playTrack(t, newQueue: section.tracks),
+                    onTapTrack: (t) => _onTrackTapped(t, section.tracks),
                   ),
                 ),
               ],

@@ -11,12 +11,18 @@ import '../widgets/audio_effects_sheet.dart';
 import '../widgets/audio_visualizer.dart';
 import '../widgets/playlist_picker_sheet.dart';
 import '../widgets/sleep_timer_sheet.dart';
+import '../widgets/youtube_embed_player.dart';
 
 class NowPlayingScreen extends ConsumerWidget {
   const NowPlayingScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final ytTrack = ref.watch(activeYouTubeTrackProvider);
+    if (ytTrack != null) {
+      return _buildYouTubeForegroundView(context, ref, ytTrack);
+    }
+
     final track = ref.watch(currentTrackProvider).valueOrNull;
     if (track == null) {
       return Scaffold(
@@ -302,6 +308,114 @@ class NowPlayingScreen extends ConsumerWidget {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildYouTubeForegroundView(
+    BuildContext context,
+    WidgetRef ref,
+    Track ytTrack,
+  ) {
+    final isLiked = ref.watch(
+      likedTracksProvider.select((list) => list.any((t) => t.id == ytTrack.id)),
+    );
+    final hasAudiusTrack =
+        ref.watch(currentTrackProvider).valueOrNull != null;
+
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        centerTitle: true,
+        title: const Column(
+          children: [
+            Text(
+              'YOUTUBE PLAYER',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.4,
+                color: AppTheme.accentBright,
+              ),
+            ),
+            Text(
+              'Foreground In-App Mode',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            children: [
+              const Spacer(flex: 1),
+              YoutubeEmbedPlayer(videoId: ytTrack.id),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: AppTheme.accent.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.ondemand_video_rounded,
+                      size: 15,
+                      color: AppTheme.accentBright,
+                    ),
+                    SizedBox(width: 6),
+                    Text(
+                      'Pauses when backgrounded (YouTube policy)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(flex: 1),
+              _TrackHeader(
+                track: ytTrack,
+                isLiked: isLiked,
+                onToggleLike: () => ref
+                    .read(likedTracksProvider.notifier)
+                    .toggleLike(ytTrack),
+                onAddToPlaylist: () =>
+                    showPlaylistPickerSheet(context, ytTrack),
+              ),
+              const SizedBox(height: 20),
+              if (hasAudiusTrack)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref.read(activeYouTubeTrackProvider.notifier).clear();
+                  },
+                  icon: const Icon(Icons.graphic_eq_rounded),
+                  label: const Text('Return to Audius Background Player'),
+                ),
+              const Spacer(flex: 1),
+            ],
           ),
         ),
       ),

@@ -2,6 +2,45 @@ import '../../models/home_feed.dart';
 import '../../models/search_result.dart';
 import '../../models/track.dart';
 
+/// Supported media source identities.
+enum MediaProviderId {
+  audius('audius', 'Audius'),
+  youtube('youtube', 'YouTube');
+
+  const MediaProviderId(this.id, this.label);
+  final String id;
+  final String label;
+
+  static MediaProviderId fromId(String? raw) {
+    return raw == 'youtube' ? MediaProviderId.youtube : MediaProviderId.audius;
+  }
+}
+
+/// Explicit playback capabilities for a [MediaProviderId].
+class PlaybackCapabilities {
+  const PlaybackCapabilities({
+    required this.supportsBackgroundAudio,
+    required this.supportsAudioEffects,
+    required this.requiresVisiblePlayer,
+  });
+
+  final bool supportsBackgroundAudio;
+  final bool supportsAudioEffects;
+  final bool requiresVisiblePlayer;
+
+  static const PlaybackCapabilities audius = PlaybackCapabilities(
+    supportsBackgroundAudio: true,
+    supportsAudioEffects: true,
+    requiresVisiblePlayer: false,
+  );
+
+  static const PlaybackCapabilities youtubeEmbedded = PlaybackCapabilities(
+    supportsBackgroundAudio: false,
+    supportsAudioEffects: false,
+    requiresVisiblePlayer: true,
+  );
+}
+
 /// Cooperative cancellation token for async resolution, validation, and retries.
 class CancellationToken {
   bool _isCancelled = false;

@@ -14,6 +14,7 @@ import '../services/audio_handler.dart';
 import '../services/cache_manager.dart';
 import '../services/media/audius_media_provider.dart';
 import '../services/media/media_contracts.dart';
+import '../services/media/youtube_data_provider.dart';
 import '../services/retry_helper.dart';
 import '../services/storage_service.dart';
 
@@ -43,6 +44,42 @@ final mediaSearchProvider = Provider<MediaSearchProvider>(
 
 final streamResolverProvider = Provider<StreamResolver>(
   (ref) => ref.watch(audiusMediaProvider),
+);
+
+final youtubeDataProvider = Provider<YouTubeDataProvider>((ref) {
+  final provider = YouTubeDataProvider();
+  ref.onDispose(provider.dispose);
+  return provider;
+});
+
+class ActiveSearchProviderNotifier extends Notifier<MediaProviderId> {
+  @override
+  MediaProviderId build() => MediaProviderId.audius;
+
+  void select(MediaProviderId provider) {
+    if (state != provider) {
+      state = provider;
+    }
+  }
+}
+
+final activeSearchProviderProvider =
+    NotifierProvider<ActiveSearchProviderNotifier, MediaProviderId>(
+  ActiveSearchProviderNotifier.new,
+);
+
+class ActiveYouTubeTrackNotifier extends Notifier<Track?> {
+  @override
+  Track? build() => null;
+
+  void select(Track track) => state = track;
+
+  void clear() => state = null;
+}
+
+final activeYouTubeTrackProvider =
+    NotifierProvider<ActiveYouTubeTrackNotifier, Track?>(
+  ActiveYouTubeTrackNotifier.new,
 );
 
 final audioHandlerProvider = Provider<YTMusicAudioHandler>((ref) {
@@ -370,9 +407,14 @@ class SearchNotifier extends Notifier<SearchState> {
       if (saveHistory) {
         await ref.read(searchHistoryProvider.notifier).add(query);
       }
-      final results = await ref
-          .read(mediaSearchProvider)
-          .search(query, category: category);
+      final activeProvider = ref.read(activeSearchProviderProvider);
+      final results = activeProvider == MediaProviderId.youtube
+          ? await ref
+              .read(youtubeDataProvider)
+              .search(query, category: category)
+          : await ref
+              .read(mediaSearchProvider)
+              .search(query, category: category);
       if (requestId != _requestId) return;
       state = state.copyWith(
         results: results,

@@ -32,6 +32,9 @@ dependencies:
   cached_network_image: ^3.4.1
   palette_generator_plus: ^1.0.0
 
+  # Official foreground YouTube IFrame player
+  youtube_player_iframe: ^5.2.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

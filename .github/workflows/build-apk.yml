@@ -88,11 +88,11 @@ jobs:
 
       - name: Build release APK
         if: github.event_name != 'pull_request'
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=YOUTUBE_API_KEY=${{ secrets.YOUTUBE_API_KEY }}
 
       - name: Build split-per-abi APKs
         if: github.event_name != 'pull_request'
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --release --split-per-abi --dart-define=YOUTUBE_API_KEY=${{ secrets.YOUTUBE_API_KEY }}
 
       - name: Verify signed release APKs
         if: github.event_name != 'pull_request'
