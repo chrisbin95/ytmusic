@@ -226,6 +226,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
     } catch (_) {}
   }
 
+  @override
   Future<void> setSpeed(double speed) async {
     await _storage.setSpeed(speed);
     try {
