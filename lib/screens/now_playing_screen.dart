@@ -542,10 +542,9 @@ class _TrackHeader extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              _MarqueeText(
+                text: track.title,
+                resetKey: track.id,
                 style: const TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -576,6 +575,141 @@ class _TrackHeader extends StatelessWidget {
           onPressed: onAddToPlaylist,
         ),
       ],
+    );
+  }
+}
+
+class _MarqueeText extends StatefulWidget {
+  const _MarqueeText({
+    required this.text,
+    required this.resetKey,
+    required this.style,
+  });
+
+  final String text;
+  final String resetKey;
+  final TextStyle style;
+
+  @override
+  State<_MarqueeText> createState() => _MarqueeTextState();
+}
+
+class _MarqueeTextState extends State<_MarqueeText> {
+  final ScrollController _scrollController = ScrollController();
+  int _generation = 0;
+  bool _isOverflowing = false;
+
+  @override
+  void didUpdateWidget(covariant _MarqueeText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text ||
+        oldWidget.resetKey != widget.resetKey) {
+      _generation++;
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      _scheduleMarquee();
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scheduleMarquee() {
+    final gen = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gen != _generation) return;
+      if (_isOverflowing && !MediaQuery.disableAnimationsOf(context)) {
+        _runMarqueeLoop(gen);
+      }
+    });
+  }
+
+  Future<void> _runMarqueeLoop(int gen) async {
+    while (mounted && gen == _generation) {
+      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      if (!mounted || gen != _generation || !_scrollController.hasClients) {
+        return;
+      }
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+
+      final scrollMs = (maxExtent / 38 * 1000).round().clamp(1500, 12000);
+      await _scrollController.animateTo(
+        maxExtent,
+        duration: Duration(milliseconds: scrollMs),
+        curve: Curves.linear,
+      );
+      if (!mounted || gen != _generation) return;
+
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      if (!mounted || gen != _generation || !_scrollController.hasClients) {
+        return;
+      }
+
+      await _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 550),
+        curve: Curves.easeInOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final effectiveStyle = DefaultTextStyle.of(context).style.merge(widget.style);
+
+    return Semantics(
+      label: widget.text,
+      child: ExcludeSemantics(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final painter = TextPainter(
+              text: TextSpan(text: widget.text, style: effectiveStyle),
+              maxLines: 1,
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout();
+
+            final overflows = painter.width > constraints.maxWidth;
+            if (overflows != _isOverflowing) {
+              _isOverflowing = overflows;
+              if (overflows && !disableAnimations) {
+                _generation++;
+                _scheduleMarquee();
+              }
+            }
+
+            if (!overflows || disableAnimations) {
+              return Text(
+                widget.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: widget.style,
+              );
+            }
+
+            return ClipRect(
+              child: SingleChildScrollView(
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const NeverScrollableScrollPhysics(),
+                child: Text(
+                  widget.text,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: widget.style,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }

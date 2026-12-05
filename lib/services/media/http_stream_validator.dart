@@ -67,46 +67,78 @@ class HttpStreamValidator {
     return uri;
   }
 
-  /// Probes [uri] with a bounded `GET` + `Range` request and returns a
+  /// Probes [uri] (following up to [maxRedirects] HTTPS-validated redirects in
+  /// a single pass) with a bounded `GET` + `Range` request and returns a
   /// [ValidatedAudioSource]. Does not download the full track.
   Future<ValidatedAudioSource> validate(
     Uri? uri, {
     Map<String, String> headers = const <String, String>{},
     DateTime? expiresAt,
+    int maxRedirects = 4,
     CancellationToken? cancellationToken,
   }) async {
     cancellationToken?.throwIfCancelled();
-    final validUri = validateUri(uri);
+    var currentUri = validateUri(uri);
 
-    final request = http.Request('GET', validUri);
-    request.headers.addAll(headers);
-    request.headers['Range'] = 'bytes=0-$probeEndByte';
+    late http.StreamedResponse response;
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      cancellationToken?.throwIfCancelled();
+      currentUri = validateUri(currentUri);
 
-    http.StreamedResponse response;
-    try {
-      final sendFuture = _client.send(request).timeout(requestTimeout);
-      response = await _raceCancellation(sendFuture, cancellationToken);
-    } on StreamResolutionException {
-      rethrow;
-    } on TimeoutException {
-      throw const StreamResolutionException(
-        kind: StreamFailureKind.timeout,
-        message: 'Stream validation timed out',
-      );
-    } on SocketException {
-      throw const StreamResolutionException(
-        kind: StreamFailureKind.network,
-        message: 'Network unavailable during stream validation',
-      );
-    } on http.ClientException catch (e) {
-      throw StreamResolutionException(
-        kind: StreamFailureKind.network,
-        message: 'HTTP client error: ${e.message}',
-      );
+      final request = http.Request('GET', currentUri)
+        ..followRedirects = false;
+      request.headers.addAll(headers);
+      request.headers['Range'] = 'bytes=0-$probeEndByte';
+
+      try {
+        final sendFuture = _client.send(request).timeout(requestTimeout);
+        response = await _raceCancellation(sendFuture, cancellationToken);
+      } on StreamResolutionException {
+        rethrow;
+      } on TimeoutException {
+        throw const StreamResolutionException(
+          kind: StreamFailureKind.timeout,
+          message: 'Stream validation timed out',
+        );
+      } on SocketException {
+        throw const StreamResolutionException(
+          kind: StreamFailureKind.network,
+          message: 'Network unavailable during stream validation',
+        );
+      } on http.ClientException catch (e) {
+        throw StreamResolutionException(
+          kind: StreamFailureKind.network,
+          message: 'HTTP client error: ${e.message}',
+        );
+      }
+
+      cancellationToken?.throwIfCancelled();
+
+      final hopStatus = response.statusCode;
+      if (hopStatus >= 300 && hopStatus < 400) {
+        final location = response.headers['location']?.trim();
+        unawaited(response.stream.drain<void>().catchError((_) {}));
+        if (location == null || location.isEmpty) {
+          throw StreamResolutionException(
+            kind: StreamFailureKind.unavailable,
+            statusCode: hopStatus,
+            message: 'Redirect response missing location header',
+          );
+        }
+        if (hop == maxRedirects) {
+          throw const StreamResolutionException(
+            kind: StreamFailureKind.unavailable,
+            message: 'Exceeded maximum stream redirects',
+          );
+        }
+        currentUri = validateUri(currentUri.resolve(location));
+        continue;
+      }
+
+      break;
     }
 
-    cancellationToken?.throwIfCancelled();
-
+    final validUri = currentUri;
     final status = response.statusCode;
     if (status != 200 && status != 206) {
       unawaited(response.stream.drain<void>().catchError((_) {}));

@@ -56,6 +56,9 @@ class TrackTile extends ConsumerWidget {
               width: 52,
               height: 52,
               memCacheWidth: 128,
+              memCacheHeight: 128,
+              maxWidthDiskCache: 256,
+              maxHeightDiskCache: 256,
             ),
             if (isCurrent)
               Container(

@@ -273,5 +273,45 @@ void main() {
       expect(redacted, 'https://r2.example.com/track.mp3');
       expect(redacted.contains('secret123'), isFalse);
     });
+
+    test('rejects unsafe http:// or hostless redirect destinations', () async {
+      final httpRedirectValidator = HttpStreamValidator(
+        client: MockClient(
+          (_) async => http.Response(
+            '',
+            307,
+            headers: const <String, String>{
+              'location': 'http://insecure.example.com/audio.mp3',
+            },
+          ),
+        ),
+      );
+      await expectLater(
+        () => httpRedirectValidator
+            .validate(Uri.parse('https://creatornode.audius.co/stream/1')),
+        throwsA(
+          isA<StreamResolutionException>()
+              .having((e) => e.kind, 'kind', StreamFailureKind.invalidUri),
+        ),
+      );
+
+      final hostlessRedirectValidator = HttpStreamValidator(
+        client: MockClient(
+          (_) async => http.Response(
+            '',
+            302,
+            headers: const <String, String>{'location': 'https:///no-host'},
+          ),
+        ),
+      );
+      await expectLater(
+        () => hostlessRedirectValidator
+            .validate(Uri.parse('https://creatornode.audius.co/stream/2')),
+        throwsA(
+          isA<StreamResolutionException>()
+              .having((e) => e.kind, 'kind', StreamFailureKind.invalidUri),
+        ),
+      );
+    });
   });
 }

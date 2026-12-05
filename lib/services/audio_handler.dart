@@ -55,6 +55,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
   CancellationToken? _activeLoadToken;
   String? _activeStatus;
   bool _refreshedForCurrent = false;
+  Stopwatch? _loadStopwatch;
+  bool _loggedConfirmedPlayback = false;
 
   Timer? _sleepTimer;
   Duration? _sleepRemaining;
@@ -154,6 +156,13 @@ class YTMusicAudioHandler extends BaseAudioHandler
       if (_player.playing &&
           _player.processingState == ProcessingState.ready &&
           pos > Duration.zero) {
+        if (!_loggedConfirmedPlayback) {
+          _loggedConfirmedPlayback = true;
+          final elapsed = _loadStopwatch?.elapsedMilliseconds;
+          if (elapsed != null) {
+            _addLog('Confirmed playback progression in ${elapsed}ms');
+          }
+        }
         _setStatus(null);
       }
     });
@@ -202,13 +211,13 @@ class YTMusicAudioHandler extends BaseAudioHandler
     } catch (_) {}
   }
 
+  static const double _defaultNormalizeGainDb = 3.5;
+
   Future<void> _restoreAudioEffects() async {
     try {
       await _player.setPitch(_storage.pitch);
       await _player.setSpeed(_storage.speed);
-      final gain = _storage.loudnessGainDb;
-      await _loudnessEnhancer.setEnabled(gain > 0.05);
-      await _loudnessEnhancer.setTargetGain(gain);
+      await _applyLoudnessGain(_storage.loudnessGainDb);
       await _equalizer.setEnabled(_storage.eqEnabled);
       if (_storage.eqEnabled) {
         await applyEqPreset(_storage.eqPreset);
@@ -216,6 +225,13 @@ class YTMusicAudioHandler extends BaseAudioHandler
     } catch (_) {
       // Audio effects are Android-only; ignore if unsupported on host.
     }
+  }
+
+  Future<void> _applyLoudnessGain(double userGainDb) async {
+    final effectiveGain =
+        userGainDb > 0.05 ? userGainDb : _defaultNormalizeGainDb;
+    await _loudnessEnhancer.setEnabled(true);
+    await _loudnessEnhancer.setTargetGain(effectiveGain);
   }
 
   // ---------------------------------------------------------------------------
@@ -258,8 +274,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Future<void> setLoudnessGain(double gainDb) async {
     await _storage.setLoudnessGainDb(gainDb);
     try {
-      await _loudnessEnhancer.setEnabled(gainDb > 0.05);
-      await _loudnessEnhancer.setTargetGain(gainDb);
+      await _applyLoudnessGain(gainDb);
     } catch (_) {}
   }
 
@@ -488,6 +503,14 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   @override
+  Future<void> onTaskRemoved() async {
+    // Keep ongoing foreground playback alive when swiped away from Recent Apps.
+    if (!_player.playing && _player.processingState == ProcessingState.idle) {
+      await stop();
+    }
+  }
+
+  @override
   Future<void> stop() async {
     await _player.stop();
     await super.stop();
@@ -513,6 +536,9 @@ class YTMusicAudioHandler extends BaseAudioHandler
       _retryCount = 0;
       _refreshedForCurrent = false;
     }
+    _loggedConfirmedPlayback = false;
+    final sw = Stopwatch()..start();
+    _loadStopwatch = sw;
 
     mediaItem.add(track.toMediaItem());
     _setStatus('Resolving stream...');
@@ -526,6 +552,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
         cancellationToken: token,
       );
       if (generation != _loadGeneration || token.isCancelled) return;
+      _addLog('Resolved stream in ${sw.elapsedMilliseconds}ms');
 
       if (resolved.isExpired) {
         _addLog('Resolved URL expired, refreshing...');
@@ -535,6 +562,7 @@ class YTMusicAudioHandler extends BaseAudioHandler
           cancellationToken: token,
         );
         if (generation != _loadGeneration || token.isCancelled) return;
+        _addLog('Refreshed expired stream in ${sw.elapsedMilliseconds}ms');
       }
 
       _setStatus('Connecting...');
@@ -546,8 +574,6 @@ class YTMusicAudioHandler extends BaseAudioHandler
         headers: resolved.headers.isEmpty ? null : resolved.headers,
       );
 
-      await _player.setVolume(1.0);
-
       final dur = await _player
           .setAudioSource(
             source,
@@ -555,7 +581,13 @@ class YTMusicAudioHandler extends BaseAudioHandler
           )
           .timeout(const Duration(seconds: 12));
       if (generation != _loadGeneration || token.isCancelled) return;
-      _addLog('setAudioSource returned (dur=$dur)');
+      _addLog('setAudioSource returned in ${sw.elapsedMilliseconds}ms (dur=$dur)');
+
+      // Restore full volume and audio normalization/EQ before play() starts so
+      // the opening seconds of the next track are never ducked or quiet.
+      await _player.setVolume(1.0);
+      await _restoreAudioEffects();
+      if (generation != _loadGeneration || token.isCancelled) return;
 
       _setStatus('Buffering audio stream...');
       unawaited(_player.play());

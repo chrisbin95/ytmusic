@@ -35,14 +35,17 @@ class AudiusMediaProvider
     this.baseUrl = 'https://api.audius.co',
     this.appName = 'ytmusic_app',
     this.apiKey = const String.fromEnvironment('AUDIUS_API_KEY'),
-  })  : _client = client ?? http.Client(),
-        _validator = validator ?? HttpStreamValidator(client: client);
+  }) : _client = client ?? http.Client() {
+    _validator = validator ?? HttpStreamValidator(client: _client);
+  }
 
   final http.Client _client;
-  final HttpStreamValidator _validator;
+  late final HttpStreamValidator _validator;
   final String baseUrl;
   final String appName;
   final String apiKey;
+
+  HttpStreamValidator get validator => _validator;
 
   final Map<String, ValidatedAudioSource> _streamCache =
       <String, ValidatedAudioSource>{};
@@ -409,6 +412,7 @@ class AudiusMediaProvider
     return withRetry<ValidatedAudioSource>(
       () async {
         cancellationToken?.throwIfCancelled();
+        final sw = Stopwatch()..start();
         final encodedId = Uri.encodeComponent(trackId);
         final streamEndpoint = _buildApiUri(
           '/v1/tracks/$encodedId/stream',
@@ -416,32 +420,36 @@ class AudiusMediaProvider
         );
 
         _log('Resolving Audius stream for $trackId');
-        var currentUri = await _fetchNoRedirectTarget(
+        final targetUri = await _fetchNoRedirectTarget(
           streamEndpoint,
           cancellationToken: cancellationToken,
         );
+        _log('Stream endpoint resolved in ${sw.elapsedMilliseconds}ms');
 
-        // Follow up to 4 HTTP redirects (e.g. creatornode 307 -> signed CDN URL)
-        // without downloading the audio payload.
-        currentUri = await _resolveRedirectChain(
-          currentUri,
+        // Follow redirects and validate HTTPS/MIME/Content-Range in one pass.
+        final validated = await _validator.validate(
+          targetUri,
           cancellationToken: cancellationToken,
         );
-
-        final expiresAt = parseSignedUrlExpiry(currentUri);
+        final expiresAt = parseSignedUrlExpiry(validated.url);
         _log(
-          'Validating CDN stream ${redactUriForLog(currentUri)} '
+          'Validated CDN stream ${redactUriForLog(validated.url)} in '
+          '${sw.elapsedMilliseconds}ms '
           '(expires=${expiresAt?.toIso8601String() ?? "unknown"})',
         );
 
-        final validated = await _validator.validate(
-          currentUri,
+        final resolved = ValidatedAudioSource(
+          url: validated.url,
+          mimeType: validated.mimeType,
+          codec: validated.codec,
+          contentLength: validated.contentLength,
+          supportsRange: validated.supportsRange,
           expiresAt: expiresAt,
-          cancellationToken: cancellationToken,
+          headers: validated.headers,
         );
 
-        _streamCache[trackId] = validated;
-        return validated;
+        _streamCache[trackId] = resolved;
+        return resolved;
       },
       cancellationToken: cancellationToken,
     );
@@ -511,58 +519,6 @@ class AudiusMediaProvider
       kind: StreamFailureKind.unavailable,
       message: 'Audius stream response missing data URL',
     );
-  }
-
-  Future<Uri> _resolveRedirectChain(
-    Uri initialUri, {
-    CancellationToken? cancellationToken,
-  }) async {
-    var current = initialUri;
-    for (var hop = 0; hop < 4; hop++) {
-      cancellationToken?.throwIfCancelled();
-      final req = http.Request('GET', current)
-        ..followRedirects = false
-        ..headers['Range'] = 'bytes=0-1023';
-
-      final http.StreamedResponse res;
-      try {
-        res = await _client.send(req).timeout(const Duration(seconds: 6));
-      } on TimeoutException {
-        throw const StreamResolutionException(
-          kind: StreamFailureKind.timeout,
-          message: 'Timed out following Audius stream redirect',
-        );
-      } on SocketException {
-        throw const StreamResolutionException(
-          kind: StreamFailureKind.network,
-          message: 'Network unavailable following Audius stream redirect',
-        );
-      }
-
-      unawaited(res.stream.drain<void>().catchError((_) {}));
-
-      if (res.statusCode >= 300 && res.statusCode < 400) {
-        final location = res.headers['location'];
-        if (location == null || location.trim().isEmpty) {
-          throw const StreamResolutionException(
-            kind: StreamFailureKind.unavailable,
-            message: 'Redirect response missing location header',
-          );
-        }
-        current = current.resolve(location.trim());
-        continue;
-      }
-
-      if (res.statusCode == 200 || res.statusCode == 206) {
-        return current;
-      }
-
-      throw HttpStreamValidator.classifyHttpStatus(
-        res.statusCode,
-        retryAfterHeader: res.headers['retry-after'],
-      );
-    }
-    return current;
   }
 
   /// Parses `X-Amz-Date` (`YYYYMMDDTHHMMSSZ`) + `X-Amz-Expires` (seconds)
@@ -658,8 +614,8 @@ class AudiusMediaProvider
     if (rawArtwork is! Map<String, dynamic>) {
       return (low: '', high: '');
     }
-    final low = (rawArtwork['150x150'] as String?) ??
-        (rawArtwork['480x480'] as String?) ??
+    final low = (rawArtwork['480x480'] as String?) ??
+        (rawArtwork['150x150'] as String?) ??
         '';
     final high = (rawArtwork['1000x1000'] as String?) ??
         (rawArtwork['480x480'] as String?) ??

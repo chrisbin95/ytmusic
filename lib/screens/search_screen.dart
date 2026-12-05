@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -22,14 +21,22 @@ class SearchScreen extends ConsumerStatefulWidget {
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
 
+  void _unfocusSearch() {
+    _searchFocusNode.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
   void _triggerQuickSearch(String query) {
+    _unfocusSearch();
     _controller.text = query;
     _controller.selection = TextSelection.fromPosition(
       TextPosition(offset: query.length),
@@ -43,7 +50,20 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final history = ref.watch(searchHistoryProvider);
     final notifier = ref.read(searchControllerProvider.notifier);
 
-    return Scaffold(
+    return ListenableBuilder(
+      listenable: _searchFocusNode,
+      builder: (context, child) {
+        return PopScope(
+          canPop: !_searchFocusNode.hasFocus,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _searchFocusNode.hasFocus) {
+              _unfocusSearch();
+            }
+          },
+          child: child!,
+        );
+      },
+      child: Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: Row(
@@ -75,8 +95,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               borderColor: AppTheme.accent.withValues(alpha: 0.25),
               child: TextField(
                 controller: _controller,
+                focusNode: _searchFocusNode,
                 onChanged: notifier.onQueryChanged,
-                onSubmitted: notifier.submitSearch,
+                onSubmitted: (value) {
+                  _unfocusSearch();
+                  notifier.submitSearch(value);
+                },
+                onTapOutside: (_) => _unfocusSearch(),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: 'Search songs, albums, or artists...',
@@ -91,6 +116,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           onPressed: () {
                             _controller.clear();
                             notifier.onQueryChanged('');
+                            _unfocusSearch();
                           },
                         )
                       : null,
@@ -134,10 +160,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             const SizedBox(height: 8),
           ],
           Expanded(
-            child: _buildBody(searchState, history),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _unfocusSearch,
+              child: NotificationListener<ScrollStartNotification>(
+                onNotification: (notification) {
+                  if (notification.dragDetails != null &&
+                      _searchFocusNode.hasFocus) {
+                    _unfocusSearch();
+                  }
+                  return false;
+                },
+                child: _buildBody(searchState, history),
+              ),
+            ),
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -171,118 +211,142 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
     final handler = ref.read(audioHandlerProvider);
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 110),
-      children: [
-        if (results.artists.isNotEmpty) ...[
-          const _SectionHeader(title: 'Artists'),
-          SizedBox(
-            height: 132,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: results.artists.length,
-              itemBuilder: (context, index) {
-                final artist = results.artists[index];
-                return GestureDetector(
-                  onTap: () => _triggerQuickSearch(artist.name),
-                  child: Container(
-                    width: 96,
-                    margin: const EdgeInsets.only(right: 14),
-                    child: Column(
-                      children: [
-                        CircleAvatar(
-                          radius: 40,
-                          backgroundColor: AppTheme.surfaceElevated,
-                          backgroundImage: artist.thumbnailUrl.isNotEmpty
-                              ? CachedNetworkImageProvider(artist.thumbnailUrl)
-                              : null,
-                          child: artist.thumbnailUrl.isEmpty
-                              ? const Icon(Icons.person_rounded, size: 34)
-                              : null,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          artist.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+    return CustomScrollView(
+      slivers: [
+        if (results.artists.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionHeader(title: 'Artists'),
+                SizedBox(
+                  height: 132,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: results.artists.length,
+                    itemBuilder: (context, index) {
+                      final artist = results.artists[index];
+                      return GestureDetector(
+                        onTap: () => _triggerQuickSearch(artist.name),
+                        child: Container(
+                          width: 96,
+                          margin: const EdgeInsets.only(right: 14),
+                          child: Column(
+                            children: [
+                              ArtworkImage(
+                                url: artist.thumbnailUrl,
+                                width: 80,
+                                height: 80,
+                                borderRadius: 40,
+                                memCacheWidth: 160,
+                                memCacheHeight: 160,
+                                maxWidthDiskCache: 320,
+                                maxHeightDiskCache: 320,
+                                fallbackIcon: Icons.person_rounded,
+                                iconSize: 34,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                artist.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
-        ],
-        if (results.albums.isNotEmpty) ...[
-          const _SectionHeader(title: 'Albums'),
-          SizedBox(
-            height: 176,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: results.albums.length,
-              itemBuilder: (context, index) {
-                final album = results.albums[index];
-                return GestureDetector(
-                  onTap: () =>
-                      _triggerQuickSearch('${album.title} ${album.artist}'),
-                  child: Container(
-                    width: 124,
-                    margin: const EdgeInsets.only(right: 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ArtworkImage(
-                          url: album.thumbnailUrl,
+        if (results.albums.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionHeader(title: 'Albums'),
+                SizedBox(
+                  height: 176,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: results.albums.length,
+                    itemBuilder: (context, index) {
+                      final album = results.albums[index];
+                      return GestureDetector(
+                        onTap: () => _triggerQuickSearch(
+                          '${album.title} ${album.artist}',
+                        ),
+                        child: Container(
                           width: 124,
-                          height: 124,
-                          borderRadius: 12,
-                          fallbackIcon: Icons.album_rounded,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          album.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                          margin: const EdgeInsets.only(right: 14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ArtworkImage(
+                                url: album.thumbnailUrl,
+                                width: 124,
+                                height: 124,
+                                borderRadius: 12,
+                                memCacheWidth: 248,
+                                memCacheHeight: 248,
+                                maxWidthDiskCache: 480,
+                                maxHeightDiskCache: 480,
+                                fallbackIcon: Icons.album_rounded,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                album.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                album.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          album.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
-        ],
         if (results.songs.isNotEmpty) ...[
-          const _SectionHeader(title: 'Songs'),
-          ...results.songs.map(
-            (track) => TrackTile(
-              track: track,
-              onTap: () =>
-                  handler.playTrack(track, newQueue: results.songs),
-            ),
+          const SliverToBoxAdapter(
+            child: _SectionHeader(title: 'Songs'),
+          ),
+          SliverList.builder(
+            itemCount: results.songs.length,
+            itemBuilder: (context, index) {
+              final track = results.songs[index];
+              return TrackTile(
+                track: track,
+                onTap: () => handler.playTrack(track, newQueue: results.songs),
+              );
+            },
           ),
         ],
+        const SliverPadding(padding: EdgeInsets.only(bottom: 110)),
       ],
     );
   }
@@ -571,11 +635,16 @@ class _HorizontalTrackCarousel extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       ArtworkImage(
-                        url: track.artworkUrl,
+                        url: track.thumbnailUrl.isNotEmpty
+                            ? track.thumbnailUrl
+                            : track.artworkUrl,
                         width: 132,
                         height: 132,
                         borderRadius: 14,
-                        memCacheWidth: 256,
+                        memCacheWidth: 264,
+                        memCacheHeight: 264,
+                        maxWidthDiskCache: 480,
+                        maxHeightDiskCache: 480,
                       ),
                       const SizedBox(height: 6),
                       Text(

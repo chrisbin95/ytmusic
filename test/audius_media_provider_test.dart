@@ -110,6 +110,8 @@ void main() {
       expect(allResults.songs.length, 1);
       expect(allResults.songs.first.id, 'trk_1');
       expect(allResults.songs.first.artist, 'Artist A');
+      expect(allResults.songs.first.thumbnailUrl, 'https://cdn.example.com/150.jpg');
+      expect(allResults.songs.first.highResThumbnailUrl, 'https://cdn.example.com/1000.jpg');
       expect(provider.getTrackMeta('trk_1')?.license, 'CC BY 4.0');
 
       // Only `is_album: true` is mapped to AlbumSummary.
@@ -132,9 +134,10 @@ void main() {
       expect(expiry, DateTime.utc(2026, 12, 5, 13, 0, 0));
     });
 
-    test('resolves no_redirect -> 307 -> validated 206 MP3 and refreshes',
+    test('resolves no_redirect -> 307 -> validated 206 MP3 in single CDN pass',
         () async {
       var resolveCount = 0;
+      var cdnRequestCount = 0;
       final client = MockClient((request) async {
         final url = request.url.toString();
         if (url.contains('/v1/tracks/YmJWK/stream') &&
@@ -158,6 +161,7 @@ void main() {
           );
         }
         if (url.startsWith('https://r2.example.com/audio/abc')) {
+          cdnRequestCount++;
           return http.Response.bytes(
             List<int>.filled(4096, 0xFF),
             206,
@@ -172,8 +176,8 @@ void main() {
         return http.Response('Not found', 404);
       });
 
-      final validator = HttpStreamValidator(client: client);
-      final provider = AudiusMediaProvider(client: client, validator: validator);
+      // Omit validator so AudiusMediaProvider shares `client` with HttpStreamValidator.
+      final provider = AudiusMediaProvider(client: client);
 
       final first = await provider.resolveStream('YmJWK');
       expect(first.mimeType, 'audio/mpeg');
@@ -181,6 +185,7 @@ void main() {
       expect(first.supportsRange, isTrue);
       expect(first.expiresAt, DateTime.utc(2030, 1, 1, 2, 0, 0));
       expect(resolveCount, 1);
+      expect(cdnRequestCount, 1);
 
       // Cached hit does not re-query.
       final cached = await provider.resolveStream('YmJWK');
