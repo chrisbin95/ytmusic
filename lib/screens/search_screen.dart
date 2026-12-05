@@ -358,7 +358,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ],
           const _SectionHeader(title: 'Vibes'),
           SizedBox(
-            height: 46,
+            height: 34,
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -366,17 +366,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               itemBuilder: (context, index) {
                 final vibe = HomeFeedData.vibes[index];
                 return Padding(
-                  padding: const EdgeInsets.only(right: 10),
+                  padding: const EdgeInsets.only(right: 8),
                   child: InkWell(
                     onTap: () => _triggerQuickSearch(vibe.query),
-                    borderRadius: BorderRadius.circular(24),
+                    borderRadius: BorderRadius.circular(18),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 10,
+                        horizontal: 14,
+                        vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(18),
                         gradient: LinearGradient(
                           colors: [
                             AppTheme.accent.withValues(alpha: 0.28),
