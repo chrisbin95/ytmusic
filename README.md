@@ -1,11 +1,9 @@
 # YTMusic – Flutter Music Player
 
-An unofficial, open-source Android music player built with **Dart and Flutter**, powered by YouTube Music discovery and audio streams.
+An open-source Android music player built with **Dart and Flutter**, featuring **Audius** background audio streaming and an **official YouTube foreground embedded player**.
 
 - **Repository:** https://github.com/chrisbin95/ytmusic
 - **Android Application ID:** `com.chrisbin95.ytmusic`
-
-> **Development status:** Core application, CI build pipeline, permanent application ID (`com.chrisbin95.ytmusic`), and release-signing configuration have been implemented. Release-signed APKs and GitHub Releases have not yet been published, and physical Android device testing is pending.
 
 ---
 
@@ -13,14 +11,14 @@ An unofficial, open-source Android music player built with **Dart and Flutter**,
 
 Implemented in the current codebase:
 
-- **YouTube Music Search & Discovery:** Debounced search returning categorized **Songs**, **Albums**, and **Artists**, plus persistent recent search history.
-- **Audio Playback & Queue Management:** Powered by `just_audio` (ExoPlayer) with pre-buffering, seekable progress bar, shuffle, repeat (`none`, `all`, `one`), and an **Up Next** queue sheet (tap to jump, swipe to remove).
-- **Radio Mode:** **Start Radio** / **Radio On** toggle automatically fetches related/recommended tracks and appends them seamlessly to the queue.
-- **Background Play & Media Controls:** Foreground media playback service (`audio_service`) with Android lock-screen controls, notification controls, and Bluetooth AVRCP metadata/button support.
-- **Zero-Jitter Caching & Recovery:** Temporary disk caching via `LockCachingAudioSource` with automatic stream URL expiry detection and retry on transient network drops.
-- **Personal Library:** Like/save tracks and organize them into custom local playlists persisted on-device.
-- **Storage & Settings:** View temporary audio cache size, clear the cache, configure the maximum cache limit (128 MB–2048 MB), and toggle Auto-Queue Radio and High-Quality Audio.
-- **Dark Material 3 UI:** Persistent expandable Mini Player, full-screen Now Playing view with dynamic album-art color extraction, and smooth animations.
+- **Dual-Provider Search & Discovery:** Switch between **Audius • Background** (full background audio, trending, Vibes, genres, and personalized *Suggested for you* recommendations) and **YouTube • Video** (official YouTube Data API v3 search + foreground IFrame playback).
+- **Audio Playback & Queue Management:** Powered by `just_audio` (ExoPlayer) with direct HTTPS range streaming, signed-URL expiry refresh, seekable progress bar, shuffle, repeat (`none`, `all`, `one`), and an **Up Next** queue sheet.
+- **Equalizer, Loudness, Pitch & Speed:** 5-band `AndroidEqualizer` presets, `+3.5 dB` baseline loudness normalization (`AndroidLoudnessEnhancer`, adjustable up to `+15 dB`), pitch/speed sliders, and Sleep Timer.
+- **Background Play & Recent Apps Survival (Audius):** Foreground `mediaPlayback` service (`audio_service`, `android:stopWithTask="false"`, `onTaskRemoved()`) with Android lock-screen controls, notification controls, and Bluetooth AVRCP metadata/button support.
+  > **Note for Xiaomi/Redmi (HyperOS/MIUI):** If the OS kills background playback after swiping away from Recent Apps, set **App Info → Battery saver** to **No restrictions** for YT Music.
+- **YouTube Foreground Mode:** Plays YouTube tracks in-app via the official YouTube IFrame embedded player (`youtube_player_iframe`). Per YouTube policy, embedded playback pauses when backgrounded or when the screen locks.
+- **Personal Library:** Like/save tracks and organize them into custom local playlists persisted on-device via Hive CE.
+- **Dark Material 3 UI:** Persistent Mini Player, Now Playing screen with dynamic album-art palette, song-title marquee, live visualizer, and bundled offline **Poppins** typography with multi-language fallback.
 
 ---
 
@@ -30,13 +28,13 @@ Implemented in the current codebase:
 | :--- | :--- |
 | Application | Flutter `3.29.3` / Dart `3.7.2` |
 | State management | `flutter_riverpod` (`Notifier` / `NotifierProvider`) |
-| Audio playback | `just_audio` (ExoPlayer + `LockCachingAudioSource`) |
+| Audio playback | `just_audio` (ExoPlayer) + `audio_session` |
 | Background & media session | `audio_service` |
-| Stream & metadata extraction | `youtube_explode_dart` |
-| Search & Radio discovery | YouTube Music InnerTube (`WEB_REMIX` with `compute()` isolate parsing) |
+| Primary background audio provider | Audius REST API v1 (`AudiusMediaProvider` + `HttpStreamValidator`) |
+| Foreground YouTube player | `youtube_player_iframe` + YouTube Data API v3 (`YouTubeDataProvider`) |
 | Local persistence | Hive CE (`hive_ce`, `hive_ce_flutter`) |
 | Image caching | `cached_network_image` |
-| Dynamic artwork colors | `palette_generator_plus` |
+| Typography | Bundled local `Poppins` + system fallback |
 | Android build | Gradle `8.7` / AGP `8.5.2` / Kotlin `1.9.24` / Java `17` |
 | CI/CD | GitHub Actions |
 
@@ -137,6 +135,7 @@ Configure these 4 secrets in **GitHub → Settings → Secrets and variables →
 | `ANDROID_KEY_ALIAS` | Alias of the signing key inside the keystore |
 | `ANDROID_KEYSTORE_PASSWORD` | Password for the keystore |
 | `ANDROID_KEY_PASSWORD` | Password for the signing key |
+| `YOUTUBE_API_KEY` | YouTube Data API v3 key for in-app YouTube search (`--dart-define=YOUTUBE_API_KEY=...`) |
 
 ### Keystore Generation & Backup
 
