@@ -3,10 +3,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Rounded emerald graphic_eq bars matching YTMusic header icon -->
     <path
-        android:fillColor="#FF1DB954"
-        android:pathData="M54,26A28,28 0 1,0 54,82A28,28 0 1,0 54,26Z" />
+        android:fillColor="#1DB954"
+        android:pathData="M34,47c-1.66,0 -3,1.34 -3,3v8c0,1.66 1.34,3 3,3s3,-1.34 3,-3v-8c0,-1.66 -1.34,-3 -3,-3z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M46,40L46,68L70,54Z" />
+        android:fillColor="#00E676"
+        android:pathData="M44,38c-1.66,0 -3,1.34 -3,3v26c0,1.66 1.34,3 3,3s3,-1.34 3,-3V41c0,-1.66 -1.34,-3 -3,-3z" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M54,30c-1.66,0 -3,1.34 -3,3v42c0,1.66 1.34,3 3,3s3,-1.34 3,-3V33c0,-1.66 -1.34,-3 -3,-3z" />
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M64,38c-1.66,0 -3,1.34 -3,3v26c0,1.66 1.34,3 3,3s3,-1.34 3,-3V41c0,-1.66 -1.34,-3 -3,-3z" />
+    <path
+        android:fillColor="#1DB954"
+        android:pathData="M74,47c-1.66,0 -3,1.34 -3,3v8c0,1.66 1.34,3 3,3s3,-1.34 3,-3v-8c0,-1.66 -1.34,-3 -3,-3z" />
 </vector>

@@ -14,10 +14,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -116,7 +116,7 @@ jobs:
 
       - name: Upload universal release APK
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ytmusic-app-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
@@ -124,7 +124,7 @@ jobs:
 
       - name: Upload split ABIs release APKs
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ytmusic-app-split-apks
           path: build/app/outputs/flutter-apk/app-*-release.apk
