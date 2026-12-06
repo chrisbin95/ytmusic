@@ -114,7 +114,7 @@ flutter test
 
 ## GitHub Actions
 
-The workflow at [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) runs on pushes/PRs to `main` and `master`, as well as manual `workflow_dispatch`:
+The workflow at [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) runs on pushes/PRs to `main` and `master`, version tag pushes (`v*`), and manual `workflow_dispatch`:
 
 1. Sets up Java `17` and Flutter `3.29.3`.
 2. Bootstraps the Android Gradle wrapper (`gradlew` / `gradle-wrapper.jar`) if absent.
@@ -124,6 +124,7 @@ The workflow at [.github/workflows/build-apk.yml](.github/workflows/build-apk.ym
    - Decodes the keystore to `$RUNNER_TEMP/release-keystore.jks` and writes `android/key.properties`.
    - Builds the universal release APK (`flutter build apk --release --dart-define=YOUTUBE_API_KEY=...`) and split-per-ABI APKs (`flutter build apk --release --split-per-abi --dart-define=YOUTUBE_API_KEY=...`).
    - Uploads **`ytmusic-app-release-apk`** (`app-release.apk`) and **`ytmusic-app-split-apks`** (`app-*-release.apk`) with **30-day retention**.
+   - **On `v*` tag push:** Automatically creates or updates the corresponding GitHub Release with all 4 signed release APKs attached.
 5. **On `pull_request`:**
    - Skips signing secrets and artifact uploads, running a debug-signed release verification check (`ORG_GRADLE_PROJECT_allowDebugSigning=true`) so PRs never expose credentials.
 6. Removes temporary signing files in an `if: always()` cleanup step.
