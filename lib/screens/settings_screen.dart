@@ -102,7 +102,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SwitchListTile(
                   title: const Text('High-Quality Audio'),
                   subtitle: const Text(
-                    'Stream highest available audio bitrate from YouTube',
+                    'Stream highest available audio quality when supported',
                   ),
                   value: settings.highQualityAudio,
                   onChanged: notifier.setHighQualityAudio,
@@ -194,7 +194,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         notifier.setCacheLimitMb(value.round()),
                   ),
                   const Text(
-                    'Audio streams are temporarily cached via LockCachingAudioSource with automatic direct-stream fallback on Android.',
+                    'Temporary session audio cache files are purged automatically when the session ends.',
                     style: TextStyle(
                       fontSize: 12,
                       color: AppTheme.textSecondary,

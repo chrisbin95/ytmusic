@@ -188,7 +188,11 @@ final dynamicPaletteProvider =
 
   try {
     final generator = await PaletteGenerator.fromImageProvider(
-      CachedNetworkImageProvider(imageUrl),
+      ResizeImage(
+        CachedNetworkImageProvider(imageUrl),
+        width: 64,
+        height: 64,
+      ),
       maximumColorCount: 16,
     );
     return generator.darkVibrantColor?.color ??

@@ -13,7 +13,8 @@ Implemented in the current codebase:
 
 - **Dual-Provider Search & Discovery:** Switch between **Audius • Background** (full background audio, trending, Vibes, genres, and personalized *Suggested for you* recommendations) and **YouTube • Video** (official YouTube Data API v3 search + foreground IFrame playback).
 - **Audio Playback & Queue Management:** Powered by `just_audio` (ExoPlayer) with direct HTTPS range streaming, signed-URL expiry refresh, seekable progress bar, shuffle, repeat (`none`, `all`, `one`), and an **Up Next** queue sheet.
-- **Equalizer, Loudness, Pitch & Speed:** 5-band `AndroidEqualizer` presets, `+3.5 dB` baseline loudness normalization (`AndroidLoudnessEnhancer`, adjustable up to `+15 dB`), pitch/speed sliders, and Sleep Timer.
+- **Equalizer, Loudness, Pitch & Speed:** 5-band `AndroidEqualizer` presets, optional manual Loudness & Bass Boost (`0.0 dB` device-default off, adjustable up to `+15 dB` via `AndroidLoudnessEnhancer`), pitch/speed sliders, and Sleep Timer.
+- **Local Device Music:** Pick and play audio files directly from phone storage via **Your Library → Local Music** (`file_picker`), with full background, lock-screen, Bluetooth, and EQ support.
 - **Background Play & Recent Apps Survival (Audius):** Foreground `mediaPlayback` service (`audio_service`, `android:stopWithTask="false"`, `onTaskRemoved()`) with Android lock-screen controls, notification controls, and Bluetooth AVRCP metadata/button support.
   > **Note for Xiaomi/Redmi (HyperOS/MIUI):** If the OS kills background playback after swiping away from Recent Apps, set **App Info → Battery saver** to **No restrictions** for YT Music.
 - **YouTube Foreground Mode:** Plays YouTube tracks in-app via the official YouTube IFrame embedded player (`youtube_player_iframe`). Per YouTube policy, embedded playback pauses when backgrounded or when the screen locks.
@@ -35,6 +36,7 @@ Implemented in the current codebase:
 | Local persistence | Hive CE (`hive_ce`, `hive_ce_flutter`) |
 | Image caching | `cached_network_image` |
 | Typography | Bundled local `Poppins` + system fallback |
+| Local file picker | `file_picker` (system storage picker, no extra storage permissions required) |
 | Android build | Gradle `8.7` / AGP `8.5.2` / Kotlin `1.9.24` / Java `17` |
 | CI/CD | GitHub Actions |
 
@@ -71,16 +73,23 @@ ytmusic-app/
 │   ├── build.gradle
 │   ├── gradle.properties
 │   └── settings.gradle
+├── assets/
+│   └── fonts/
 ├── lib/
 │   ├── models/
 │   ├── providers/
 │   ├── screens/
 │   ├── services/
+│   │   └── media/
 │   ├── theme/
 │   ├── widgets/
 │   └── main.dart
 ├── test/
-│   └── models_test.dart
+│   ├── audius_media_provider_test.dart
+│   ├── hybrid_provider_test.dart
+│   ├── media_validation_test.dart
+│   ├── models_test.dart
+│   └── retry_and_cache_test.dart
 ├── analysis_options.yaml
 ├── pubspec.yaml
 └── README.md
@@ -113,7 +122,7 @@ The workflow at [.github/workflows/build-apk.yml](.github/workflows/build-apk.ym
 4. **On `push` / `workflow_dispatch`:**
    - Verifies that all 4 release signing secrets are present.
    - Decodes the keystore to `$RUNNER_TEMP/release-keystore.jks` and writes `android/key.properties`.
-   - Builds the universal release APK (`flutter build apk --release`) and split-per-ABI APKs (`flutter build apk --release --split-per-abi`).
+   - Builds the universal release APK (`flutter build apk --release --dart-define=YOUTUBE_API_KEY=...`) and split-per-ABI APKs (`flutter build apk --release --split-per-abi --dart-define=YOUTUBE_API_KEY=...`).
    - Uploads **`ytmusic-app-release-apk`** (`app-release.apk`) and **`ytmusic-app-split-apks`** (`app-*-release.apk`) with **30-day retention**.
 5. **On `pull_request`:**
    - Skips signing secrets and artifact uploads, running a debug-signed release verification check (`ORG_GRADLE_PROJECT_allowDebugSigning=true`) so PRs never expose credentials.
@@ -127,7 +136,7 @@ Release APKs for `com.chrisbin95.ytmusic` are signed persistently in CI so futur
 
 ### Required GitHub Repository Secrets
 
-Configure these 4 secrets in **GitHub → Settings → Secrets and variables → Actions**:
+Configure these 5 secrets in **GitHub → Settings → Secrets and variables → Actions**:
 
 | Secret Name | Description |
 | :--- | :--- |
@@ -177,17 +186,20 @@ Base64-encode it (PowerShell) and paste into `ANDROID_KEYSTORE_BASE64`:
   - `app-armeabi-v7a-release.apk`: Older 32-bit ARM devices.
   - `app-x86_64-release.apk`: x86_64 emulators / Chromebooks.
   - `app-release.apk` (universal): Works on all supported ABIs if unsure.
-- **Playback or search fails:** Check network connectivity; unofficial YouTube interfaces can experience temporary rate-limiting or upstream changes.
+- **Audius playback or search fails:** Tap the status pill on **Now Playing** to view **Playback Diagnostics**. Temporary session issues (`429`/network) retry automatically; tracks opted out of API access or gated by creators are filtered cleanly.
+- **YouTube foreground player shows `Error 150`:** The video's owner disabled third-party embedding on YouTube. Pick a different upload or switch to **Audius**.
+- **YouTube search reports missing API key:** Ensure the `YOUTUBE_API_KEY` repository secret is configured (or pass `--dart-define=YOUTUBE_API_KEY=...` locally).
 
 ---
 
 ## Disclaimer
 
-This is an **unofficial third-party project** and is **not affiliated with, endorsed by, or sponsored by Google or YouTube**.
+This is an independent open-source project and is **not affiliated with, endorsed by, or sponsored by Google, YouTube, or Audius**.
 
-- Music discovery and stream extraction rely on unofficial YouTube Music InnerTube endpoints and `youtube_explode_dart` rather than official Google/YouTube Data APIs.
-- YouTube service behavior, availability, and stream formats may change or become unavailable without notice.
-- Users and developers are responsible for reviewing and complying with applicable YouTube Terms of Service, copyright laws, and local regulations.
+- Background audio streaming uses the **Audius REST API v1** (session-only buffering, respecting creator-controlled access and track licenses).
+- In-app YouTube search and playback use the **official YouTube Data API v3** and the **official YouTube IFrame embedded player** (foreground-only per YouTube policy).
+- Local storage playback operates strictly on user-selected files on-device.
+- Users and developers are responsible for complying with applicable platform Terms of Service, copyright laws, and local regulations.
 
 ---
 

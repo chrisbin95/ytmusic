@@ -32,7 +32,13 @@ class MiniPlayer extends ConsumerWidget {
         : 0.0;
 
     final tint = ref
-            .watch(dynamicPaletteProvider(track.artworkUrl))
+            .watch(
+              dynamicPaletteProvider(
+                track.thumbnailUrl.isNotEmpty
+                    ? track.thumbnailUrl
+                    : track.artworkUrl,
+              ),
+            )
             .valueOrNull ??
         AppTheme.surfaceElevated;
 
@@ -65,6 +71,9 @@ class MiniPlayer extends ConsumerWidget {
                       width: 44,
                       height: 44,
                       memCacheWidth: 96,
+                      memCacheHeight: 96,
+                      maxWidthDiskCache: 256,
+                      maxHeightDiskCache: 256,
                     ),
                   ),
                   const SizedBox(width: 12),

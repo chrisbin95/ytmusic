@@ -1,11 +1,16 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../models/playlist.dart';
+import '../models/track.dart';
 import '../providers/app_providers.dart';
+import '../services/media/media_contracts.dart';
 import '../theme/app_theme.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/track_tile.dart';
+import 'now_playing_screen.dart';
 
 class LibraryScreen extends ConsumerWidget {
   const LibraryScreen({super.key});
@@ -37,6 +42,10 @@ class LibraryScreen extends ConsumerWidget {
                 builder: (_) => const _LikedSongsScreen(),
               ),
             ),
+          ),
+          const SizedBox(height: 12),
+          _LocalMusicCard(
+            onTap: () => _pickAndPlayLocalAudio(context, ref),
           ),
           const SizedBox(height: 20),
           Row(
@@ -135,6 +144,63 @@ class LibraryScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _pickAndPlayLocalAudio(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        type: FileType.audio,
+        allowMultiple: true,
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open file picker: $e')),
+        );
+      }
+      return;
+    }
+    if (result == null || result.files.isEmpty) return;
+
+    final tracks = <Track>[];
+    for (final file in result.files) {
+      final filePath = file.path;
+      if (filePath == null || filePath.trim().isEmpty) continue;
+      final title = p.basenameWithoutExtension(filePath);
+      tracks.add(
+        Track(
+          id: 'local:$filePath',
+          title: title.isNotEmpty ? title : file.name,
+          artist: 'Local Storage',
+          album: 'On Device',
+          thumbnailUrl: '',
+          duration: Duration.zero,
+          providerId: MediaProviderId.local.id,
+        ),
+      );
+    }
+    if (tracks.isEmpty) return;
+
+    ref.read(activeYouTubeTrackProvider.notifier).clear();
+    await ref
+        .read(audioHandlerProvider)
+        .playTrack(tracks.first, newQueue: tracks);
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tracks.length == 1
+                ? 'Playing "${tracks.first.title}"'
+                : 'Queued ${tracks.length} local audio tracks',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _showCreatePlaylistDialog(
     BuildContext context,
     WidgetRef ref,
@@ -168,6 +234,73 @@ class LibraryScreen extends ConsumerWidget {
     if (name != null && name.trim().isNotEmpty) {
       await ref.read(playlistsProvider.notifier).createPlaylist(name);
     }
+  }
+}
+
+class _LocalMusicCard extends StatelessWidget {
+  const _LocalMusicCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppTheme.surface.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.accent.withValues(alpha: 0.22)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(
+                Icons.folder_open_rounded,
+                color: AppTheme.accentBright,
+                size: 26,
+              ),
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Local Music',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  SizedBox(height: 2),
+                  Text(
+                    'Pick audio files from phone storage',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.textSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -246,13 +379,33 @@ class _LikedSongsCard extends StatelessWidget {
   }
 }
 
+Future<void> _playLibraryTrack(
+  BuildContext context,
+  WidgetRef ref,
+  Track track,
+  List<Track> queue,
+) async {
+  final handler = ref.read(audioHandlerProvider);
+  if (track.provider == MediaProviderId.youtube) {
+    await handler.pause();
+    ref.read(activeYouTubeTrackProvider.notifier).select(track);
+    if (context.mounted) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const NowPlayingScreen()),
+      );
+    }
+    return;
+  }
+  ref.read(activeYouTubeTrackProvider.notifier).clear();
+  await handler.playTrack(track, newQueue: queue);
+}
+
 class _LikedSongsScreen extends ConsumerWidget {
   const _LikedSongsScreen();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tracks = ref.watch(likedTracksProvider);
-    final handler = ref.read(audioHandlerProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -261,7 +414,7 @@ class _LikedSongsScreen extends ConsumerWidget {
           if (tracks.isNotEmpty)
             TextButton.icon(
               onPressed: () =>
-                  handler.playTrack(tracks.first, newQueue: tracks),
+                  _playLibraryTrack(context, ref, tracks.first, tracks),
               icon: const Icon(Icons.play_arrow_rounded),
               label: const Text('Play All'),
             ),
@@ -281,7 +434,7 @@ class _LikedSongsScreen extends ConsumerWidget {
                 final track = tracks[index];
                 return TrackTile(
                   track: track,
-                  onTap: () => handler.playTrack(track, newQueue: tracks),
+                  onTap: () => _playLibraryTrack(context, ref, track, tracks),
                 );
               },
             ),
@@ -310,7 +463,6 @@ class _PlaylistDetailScreen extends ConsumerWidget {
     }
 
     final tracks = playlist.tracks;
-    final handler = ref.read(audioHandlerProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -319,7 +471,7 @@ class _PlaylistDetailScreen extends ConsumerWidget {
           if (tracks.isNotEmpty)
             TextButton.icon(
               onPressed: () =>
-                  handler.playTrack(tracks.first, newQueue: tracks),
+                  _playLibraryTrack(context, ref, tracks.first, tracks),
               icon: const Icon(Icons.play_arrow_rounded),
               label: const Text('Play All'),
             ),
@@ -339,7 +491,7 @@ class _PlaylistDetailScreen extends ConsumerWidget {
                 final track = tracks[index];
                 return TrackTile(
                   track: track,
-                  onTap: () => handler.playTrack(track, newQueue: tracks),
+                  onTap: () => _playLibraryTrack(context, ref, track, tracks),
                   trailingAction: IconButton(
                     icon: const Icon(
                       Icons.remove_circle_outline_rounded,

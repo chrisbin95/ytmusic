@@ -5,14 +5,19 @@ import '../../models/track.dart';
 /// Supported media source identities.
 enum MediaProviderId {
   audius('audius', 'Audius'),
-  youtube('youtube', 'YouTube');
+  youtube('youtube', 'YouTube'),
+  local('local', 'Local Device');
 
   const MediaProviderId(this.id, this.label);
   final String id;
   final String label;
 
   static MediaProviderId fromId(String? raw) {
-    return raw == 'youtube' ? MediaProviderId.youtube : MediaProviderId.audius;
+    return switch (raw) {
+      'youtube' => MediaProviderId.youtube,
+      'local' => MediaProviderId.local,
+      _ => MediaProviderId.audius,
+    };
   }
 }
 

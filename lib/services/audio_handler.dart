@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
@@ -70,6 +71,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
   final _statusController = StreamController<String?>.broadcast();
   final _sleepTimerController = StreamController<Duration?>.broadcast();
   final List<String> _diagnosticLogs = <String>[];
+  final List<StreamSubscription<dynamic>> _subscriptions =
+      <StreamSubscription<dynamic>>[];
 
   List<String> get diagnosticLogs => List<String>.unmodifiable(_diagnosticLogs);
 
@@ -137,53 +140,63 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   void _init() {
-    _player.playbackEventStream.listen(
-      _broadcastState,
-      onError: (Object error, StackTrace stackTrace) {
-        _addLog('playbackEvent error: $error');
-        _handlePlaybackError(error);
-      },
+    _subscriptions.add(
+      _player.playbackEventStream.listen(
+        _broadcastState,
+        onError: (Object error, StackTrace stackTrace) {
+          _addLog('playbackEvent error: $error');
+          _handlePlaybackError(error);
+        },
+      ),
     );
 
-    _player.processingStateStream.listen((state) {
-      _addLog('processingState -> $state (playing=${_player.playing})');
-      if (state == ProcessingState.completed) {
-        _onTrackCompleted();
-      }
-    });
+    _subscriptions.add(
+      _player.processingStateStream.listen((state) {
+        _addLog('processingState -> $state (playing=${_player.playing})');
+        if (state == ProcessingState.completed) {
+          _onTrackCompleted();
+        }
+      }),
+    );
 
-    _player.positionStream.listen((pos) {
-      if (_player.playing &&
-          _player.processingState == ProcessingState.ready &&
-          pos > Duration.zero) {
-        if (!_loggedConfirmedPlayback) {
-          _loggedConfirmedPlayback = true;
-          final elapsed = _loadStopwatch?.elapsedMilliseconds;
-          if (elapsed != null) {
-            _addLog('Confirmed playback progression in ${elapsed}ms');
+    _subscriptions.add(
+      _player.positionStream.listen((pos) {
+        if (_player.playing &&
+            _player.processingState == ProcessingState.ready &&
+            pos > Duration.zero) {
+          if (!_loggedConfirmedPlayback) {
+            _loggedConfirmedPlayback = true;
+            final elapsed = _loadStopwatch?.elapsedMilliseconds;
+            if (elapsed != null) {
+              _addLog('Confirmed playback progression in ${elapsed}ms');
+            }
+          }
+          _setStatus(null);
+        }
+      }),
+    );
+
+    _subscriptions.add(
+      _player.durationStream.listen((duration) {
+        final track = currentTrack;
+        if (track != null && duration != null && duration > Duration.zero) {
+          if (track.duration != duration) {
+            final updated = track.copyWith(duration: duration);
+            _queueTracks[_currentIndex] = updated;
+            mediaItem.add(updated.toMediaItem());
+            queue.add(_queueTracks.map((t) => t.toMediaItem()).toList());
           }
         }
-        _setStatus(null);
-      }
-    });
+      }),
+    );
 
-    _player.durationStream.listen((duration) {
-      final track = currentTrack;
-      if (track != null && duration != null && duration > Duration.zero) {
-        if (track.duration != duration) {
-          final updated = track.copyWith(duration: duration);
-          _queueTracks[_currentIndex] = updated;
-          mediaItem.add(updated.toMediaItem());
-          queue.add(_queueTracks.map((t) => t.toMediaItem()).toList());
+    _subscriptions.add(
+      _player.androidAudioSessionIdStream.listen((sessionId) {
+        if (sessionId != null) {
+          unawaited(_restoreAudioEffects());
         }
-      }
-    });
-
-    _player.androidAudioSessionIdStream.listen((sessionId) {
-      if (sessionId != null) {
-        unawaited(_restoreAudioEffects());
-      }
-    });
+      }),
+    );
 
     unawaited(_configureAudioSession());
   }
@@ -192,26 +205,28 @@ class YTMusicAudioHandler extends BaseAudioHandler
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
-      session.interruptionEventStream.listen((event) {
-        if (event.begin) {
-          if (event.type == AudioInterruptionType.duck) {
-            unawaited(_player.setVolume(0.3));
+      _subscriptions.add(
+        session.interruptionEventStream.listen((event) {
+          if (event.begin) {
+            if (event.type == AudioInterruptionType.duck) {
+              unawaited(_player.setVolume(0.3));
+            } else {
+              unawaited(pause());
+            }
           } else {
-            unawaited(pause());
+            if (event.type == AudioInterruptionType.duck) {
+              unawaited(_player.setVolume(1.0));
+            }
           }
-        } else {
-          if (event.type == AudioInterruptionType.duck) {
-            unawaited(_player.setVolume(1.0));
-          }
-        }
-      });
-      session.becomingNoisyEventStream.listen((_) {
-        unawaited(pause());
-      });
+        }),
+      );
+      _subscriptions.add(
+        session.becomingNoisyEventStream.listen((_) {
+          unawaited(pause());
+        }),
+      );
     } catch (_) {}
   }
-
-  static const double _defaultNormalizeGainDb = 3.5;
 
   Future<void> _restoreAudioEffects() async {
     try {
@@ -228,10 +243,8 @@ class YTMusicAudioHandler extends BaseAudioHandler
   }
 
   Future<void> _applyLoudnessGain(double userGainDb) async {
-    final effectiveGain =
-        userGainDb > 0.05 ? userGainDb : _defaultNormalizeGainDb;
-    await _loudnessEnhancer.setEnabled(true);
-    await _loudnessEnhancer.setTargetGain(effectiveGain);
+    await _loudnessEnhancer.setEnabled(userGainDb > 0.05);
+    await _loudnessEnhancer.setTargetGain(userGainDb > 0.05 ? userGainDb : 0.0);
   }
 
   // ---------------------------------------------------------------------------
@@ -546,33 +559,48 @@ class YTMusicAudioHandler extends BaseAudioHandler
     _broadcastState(_player.playbackEvent);
 
     try {
-      var resolved = await _resolver.resolveStream(
-        track.id,
-        forceRefresh: forceRefresh,
-        cancellationToken: token,
-      );
-      if (generation != _loadGeneration || token.isCancelled) return;
-      _addLog('Resolved stream in ${sw.elapsedMilliseconds}ms');
-
-      if (resolved.isExpired) {
-        _addLog('Resolved URL expired, refreshing...');
-        resolved = await _resolver.resolveStream(
+      final AudioSource source;
+      if (track.provider == MediaProviderId.local ||
+          track.id.startsWith('local:')) {
+        final filePath =
+            track.id.startsWith('local:') ? track.id.substring(6) : track.id;
+        if (!await File(filePath).exists()) {
+          throw const StreamResolutionException(
+            kind: StreamFailureKind.unavailable,
+            message: 'Local audio file not found on device',
+          );
+        }
+        _setStatus('Loading local file...');
+        source = AudioSource.file(filePath);
+      } else {
+        var resolved = await _resolver.resolveStream(
           track.id,
-          forceRefresh: true,
+          forceRefresh: forceRefresh,
           cancellationToken: token,
         );
         if (generation != _loadGeneration || token.isCancelled) return;
-        _addLog('Refreshed expired stream in ${sw.elapsedMilliseconds}ms');
-      }
+        _addLog('Resolved stream in ${sw.elapsedMilliseconds}ms');
 
-      _setStatus('Connecting...');
-      _addLog(
-        'Setting URI source (${resolved.mimeType}, range=${resolved.supportsRange})',
-      );
-      final source = AudioSource.uri(
-        resolved.url,
-        headers: resolved.headers.isEmpty ? null : resolved.headers,
-      );
+        if (resolved.isExpired) {
+          _addLog('Resolved URL expired, refreshing...');
+          resolved = await _resolver.resolveStream(
+            track.id,
+            forceRefresh: true,
+            cancellationToken: token,
+          );
+          if (generation != _loadGeneration || token.isCancelled) return;
+          _addLog('Refreshed expired stream in ${sw.elapsedMilliseconds}ms');
+        }
+
+        _setStatus('Connecting...');
+        _addLog(
+          'Setting URI source (${resolved.mimeType}, range=${resolved.supportsRange})',
+        );
+        source = AudioSource.uri(
+          resolved.url,
+          headers: resolved.headers.isEmpty ? null : resolved.headers,
+        );
+      }
 
       final dur = await _player
           .setAudioSource(
@@ -786,6 +814,10 @@ class YTMusicAudioHandler extends BaseAudioHandler
   Future<void> disposeHandler() async {
     _activeLoadToken?.cancel();
     _sleepTimer?.cancel();
+    for (final sub in _subscriptions) {
+      await sub.cancel();
+    }
+    _subscriptions.clear();
     await AudioCacheManager.purgeSessionCache();
     await _sleepTimerController.close();
     await _statusController.close();

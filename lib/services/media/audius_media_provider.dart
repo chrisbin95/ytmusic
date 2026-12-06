@@ -449,6 +449,7 @@ class AudiusMediaProvider
         );
 
         _streamCache[trackId] = resolved;
+        _trimStreamCache();
         return resolved;
       },
       cancellationToken: cancellationToken,
@@ -598,6 +599,9 @@ class AudiusMediaProvider
       mood: mood,
       license: license,
     );
+    if (_trackMetaCache.length > 250) {
+      _trackMetaCache.remove(_trackMetaCache.keys.first);
+    }
 
     return Track(
       id: id,
@@ -623,7 +627,17 @@ class AudiusMediaProvider
     return (low: low, high: high);
   }
 
+  void _trimStreamCache() {
+    _streamCache.removeWhere((_, v) => v.isExpired);
+    while (_streamCache.length > 40) {
+      _streamCache.remove(_streamCache.keys.first);
+    }
+  }
+
   void dispose() {
+    _streamCache.clear();
+    _inFlightStreams.clear();
+    _trackMetaCache.clear();
     _client.close();
   }
 }

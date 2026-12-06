@@ -38,6 +38,22 @@ void main() {
       expect(audiusTrack.capabilities.supportsAudioEffects, isTrue);
       expect(audiusTrack.capabilities.requiresVisiblePlayer, isFalse);
     });
+
+    test('Local device Track exposes background audio & EQ capabilities', () {
+      const localTrack = Track(
+        id: 'local:/storage/emulated/0/Music/song.mp3',
+        title: 'song',
+        artist: 'Local Storage',
+        thumbnailUrl: '',
+        duration: Duration.zero,
+        providerId: 'local',
+      );
+
+      expect(localTrack.provider, MediaProviderId.local);
+      expect(localTrack.capabilities.supportsBackgroundAudio, isTrue);
+      expect(localTrack.capabilities.supportsAudioEffects, isTrue);
+      expect(localTrack.capabilities.requiresVisiblePlayer, isFalse);
+    });
   });
 
   group('YouTubeDataProvider', () {
