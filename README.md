@@ -1,6 +1,6 @@
 # YTMusic – Flutter Music Player
 
-An open-source Android music player built with **Dart and Flutter**, featuring **Audius** background audio streaming and an **official YouTube foreground embedded player**.
+An open-source Android music player built with **Dart and Flutter**, featuring **Audius** background audio streaming, **local device audio playback**, and an **official YouTube foreground embedded player**.
 
 - **Repository:** https://github.com/chrisbin95/ytmusic
 - **Android Application ID:** `com.chrisbin95.ytmusic`
@@ -11,13 +11,13 @@ An open-source Android music player built with **Dart and Flutter**, featuring *
 
 Implemented in the current codebase:
 
-- **Dual-Provider Search & Discovery:** Switch between **Audius • Background** (full background audio, trending, Vibes, genres, and personalized *Suggested for you* recommendations) and **YouTube • Video** (official YouTube Data API v3 search + foreground IFrame playback).
+- **Multi-Source Search & Discovery:** Scrollable provider tabs on the Search screen for **Audius** (full background audio, trending, Vibes, genres, and personalized *Suggested for you* recommendations), **YouTube** (official YouTube Data API v3 search with embeddable filtering + foreground IFrame playback), and **Local Music** (instant filterable list of scanned on-device audio files).
 - **Audio Playback & Queue Management:** Powered by `just_audio` (ExoPlayer) with direct HTTPS range streaming, signed-URL expiry refresh, seekable progress bar, shuffle, repeat (`none`, `all`, `one`), and an **Up Next** queue sheet.
 - **Equalizer, Loudness, Pitch & Speed:** 5-band `AndroidEqualizer` presets, optional manual Loudness & Bass Boost (`0.0 dB` device-default off, adjustable up to `+15 dB` via `AndroidLoudnessEnhancer`), pitch/speed sliders, and Sleep Timer.
-- **Local Device Music:** Pick and play audio files directly from phone storage via **Your Library → Local Music** (`file_picker`), with full background, lock-screen, Bluetooth, and EQ support.
+- **Local Device Music Library:** Automatic and manual isolate-based scanning (`LocalMusicScanner` + `permission_handler`) across phone storage via **Search → Local Music**, **Your Library → Local Music**, and **Settings → Local Music Library** (*Auto-Scan Device Music* toggle & *Scan Phone Storage*), plus an optional manual file picker (`file_picker`), with full background, lock-screen, Bluetooth, and EQ support.
 - **Background Play & Recent Apps Survival (Audius):** Foreground `mediaPlayback` service (`audio_service`, `android:stopWithTask="false"`, `onTaskRemoved()`) with Android lock-screen controls, notification controls, and Bluetooth AVRCP metadata/button support.
   > **Note for Xiaomi/Redmi (HyperOS/MIUI):** If the OS kills background playback after swiping away from Recent Apps, set **App Info → Battery saver** to **No restrictions** for YT Music.
-- **YouTube Foreground Mode:** Plays YouTube tracks in-app via the official YouTube IFrame embedded player (`youtube_player_iframe`). Per YouTube policy, embedded playback pauses when backgrounded or when the screen locks.
+- **YouTube Foreground Mode:** Plays YouTube tracks in-app via the official YouTube IFrame embedded player (`webview_flutter`). Per YouTube policy, embedded playback pauses when backgrounded or when the screen locks.
 - **Personal Library:** Like/save tracks and organize them into custom local playlists persisted on-device via Hive CE.
 - **Dark Material 3 UI:** Persistent Mini Player, Now Playing screen with dynamic album-art palette, song-title marquee, live visualizer, and bundled offline **Poppins** typography with multi-language fallback.
 
@@ -32,11 +32,11 @@ Implemented in the current codebase:
 | Audio playback | `just_audio` (ExoPlayer) + `audio_session` |
 | Background & media session | `audio_service` |
 | Primary background audio provider | Audius REST API v1 (`AudiusMediaProvider` + `HttpStreamValidator`) |
-| Foreground YouTube player | `youtube_player_iframe` + YouTube Data API v3 (`YouTubeDataProvider`) |
+| Foreground YouTube player | `webview_flutter` + official YouTube IFrame API & Data API v3 (`YouTubeDataProvider`) |
 | Local persistence | Hive CE (`hive_ce`, `hive_ce_flutter`) |
 | Image caching | `cached_network_image` |
 | Typography | Bundled local `Poppins` + system fallback |
-| Local file picker | `file_picker` (system storage picker, no extra storage permissions required) |
+| Local device music | `LocalMusicScanner` + `permission_handler` (`READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE`) + optional `file_picker` |
 | Android build | Gradle `8.7` / AGP `8.5.2` / Kotlin `1.9.24` / Java `17` |
 | CI/CD | GitHub Actions |
 
@@ -187,7 +187,7 @@ Base64-encode it (PowerShell) and paste into `ANDROID_KEYSTORE_BASE64`:
   - `app-x86_64-release.apk`: x86_64 emulators / Chromebooks.
   - `app-release.apk` (universal): Works on all supported ABIs if unsure.
 - **Audius playback or search fails:** Tap the status pill on **Now Playing** to view **Playback Diagnostics**. Temporary session issues (`429`/network) retry automatically; tracks opted out of API access or gated by creators are filtered cleanly.
-- **YouTube foreground player shows `Error 150`:** The video's owner disabled third-party embedding on YouTube. Pick a different upload or switch to **Audius**.
+- **YouTube foreground player shows `Error 101` / `Error 150` / `Error 152`:** YouTube search filters for embeddable videos (`videoEmbeddable=true`), but individual uploads restricted by their owner, region, or copyright policy cannot play in an embedded player. Pick another upload or switch to **Audius**.
 - **YouTube search reports missing API key:** Ensure the `YOUTUBE_API_KEY` repository secret is configured (or pass `--dart-define=YOUTUBE_API_KEY=...` locally).
 
 ---
@@ -198,7 +198,7 @@ This is an independent open-source project and is **not affiliated with, endorse
 
 - Background audio streaming uses the **Audius REST API v1** (session-only buffering, respecting creator-controlled access and track licenses).
 - In-app YouTube search and playback use the **official YouTube Data API v3** and the **official YouTube IFrame embedded player** (foreground-only per YouTube policy).
-- Local storage playback operates strictly on user-selected files on-device.
+- Local storage playback operates strictly on-device using locally scanned or user-selected audio files, with no file uploads.
 - Users and developers are responsible for complying with applicable platform Terms of Service, copyright laws, and local regulations.
 
 ---

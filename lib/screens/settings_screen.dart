@@ -27,6 +27,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
+    final localState = ref.watch(localTracksProvider);
     final sleepRemaining = ref.watch(sleepTimerProvider).valueOrNull;
     final handler = ref.read(audioHandlerProvider);
 
@@ -63,7 +64,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     settings.eqEnabled
                         ? 'EQ: ${settings.eqPreset} • Pitch: ${settings.pitch.toStringAsFixed(2)}x'
                         : 'EQ: Off • Pitch: ${settings.pitch.toStringAsFixed(2)}x',
-                    style: const TextStyle(color: AppTheme.textSecondary),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showAudioEffectsSheet(context),
@@ -77,7 +81,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: const Text('Sleep Timer'),
                   subtitle: Text(
                     sleepSubtitle,
-                    style: const TextStyle(color: AppTheme.textSecondary),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => showSleepTimerSheet(context),
@@ -94,6 +101,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: const Text('Auto-Queue Radio'),
                   subtitle: const Text(
                     'Automatically append related tracks at the end of your queue',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   value: settings.radioAutoQueue,
                   onChanged: notifier.setRadioAutoQueue,
@@ -103,9 +114,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   title: const Text('High-Quality Audio'),
                   subtitle: const Text(
                     'Stream highest available audio quality when supported',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   value: settings.highQualityAudio,
                   onChanged: notifier.setHighQualityAudio,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          const _SettingsSectionTitle('Local Music Library'),
+          Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  title: const Text('Auto-Scan Device Music'),
+                  subtitle: const Text(
+                    'Scan phone storage automatically and add local tracks to Library',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  value: settings.autoScanLocalMusic,
+                  onChanged: notifier.setAutoScanLocalMusic,
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(
+                    Icons.library_music_rounded,
+                    color: AppTheme.accentBright,
+                  ),
+                  title: const Text('Scan Phone Storage'),
+                  subtitle: Text(
+                    localState.isScanning
+                        ? 'Scanning device folders...'
+                        : '${localState.tracks.length} local ${localState.tracks.length == 1 ? 'song' : 'songs'} in Library',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  trailing: FilledButton.tonalIcon(
+                    onPressed: localState.isScanning
+                        ? null
+                        : () async {
+                            await ref
+                                .read(localTracksProvider.notifier)
+                                .scanDevice(promptPermission: true);
+                            if (context.mounted) {
+                              final count =
+                                  ref.read(localTracksProvider).tracks.length;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Found $count local music ${count == 1 ? 'file' : 'files'}',
+                                  ),
+                                ),
+                              );
+                            }
+                          },
+                    icon: localState.isScanning
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(localState.isScanning ? 'Scanning' : 'Scan'),
+                  ),
                 ),
               ],
             ),
@@ -136,7 +216,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             '${AudioCacheManager.formatBytes(settings.cacheSizeBytes)} used of ${settings.cacheLimitMb} MB',
                             style: const TextStyle(
                               color: AppTheme.textSecondary,
-                              fontSize: 13,
+                              fontSize: 12.5,
                             ),
                           ),
                         ],

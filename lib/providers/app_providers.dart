@@ -12,6 +12,7 @@ import '../models/search_result.dart';
 import '../models/track.dart';
 import '../services/audio_handler.dart';
 import '../services/cache_manager.dart';
+import '../services/local_music_scanner.dart';
 import '../services/media/audius_media_provider.dart';
 import '../services/media/media_contracts.dart';
 import '../services/media/youtube_data_provider.dart';
@@ -289,6 +290,122 @@ final playlistsProvider =
 );
 
 // =============================================================================
+// Local Device Music Library & Auto-Scan
+// =============================================================================
+
+class LocalMusicState {
+  const LocalMusicState({
+    this.tracks = const <Track>[],
+    this.isScanning = false,
+    this.permissionDenied = false,
+    this.permanentlyDenied = false,
+    this.hasScannedOnce = false,
+    this.errorMessage,
+  });
+
+  final List<Track> tracks;
+  final bool isScanning;
+  final bool permissionDenied;
+  final bool permanentlyDenied;
+  final bool hasScannedOnce;
+  final String? errorMessage;
+
+  LocalMusicState copyWith({
+    List<Track>? tracks,
+    bool? isScanning,
+    bool? permissionDenied,
+    bool? permanentlyDenied,
+    bool? hasScannedOnce,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return LocalMusicState(
+      tracks: tracks ?? this.tracks,
+      isScanning: isScanning ?? this.isScanning,
+      permissionDenied: permissionDenied ?? this.permissionDenied,
+      permanentlyDenied: permanentlyDenied ?? this.permanentlyDenied,
+      hasScannedOnce: hasScannedOnce ?? this.hasScannedOnce,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+class LocalTracksNotifier extends Notifier<LocalMusicState> {
+  @override
+  LocalMusicState build() {
+    final storage = ref.watch(storageServiceProvider);
+    final saved = storage.getLocalTracks();
+    if (storage.autoScanLocalMusic) {
+      Future<void>.microtask(() => scanDevice(promptPermission: false));
+    }
+    return LocalMusicState(tracks: saved);
+  }
+
+  Future<void> scanDevice({bool promptPermission = true}) async {
+    if (state.isScanning) return;
+    state = state.copyWith(
+      isScanning: true,
+      permissionDenied: false,
+      clearError: true,
+    );
+
+    try {
+      var hasPerm = await LocalMusicScanner.hasAudioPermission();
+      var permDeniedPermanent = false;
+      if (!hasPerm && promptPermission) {
+        final req = await LocalMusicScanner.requestAudioPermission();
+        hasPerm = req.granted;
+        permDeniedPermanent = req.permanentlyDenied;
+      }
+
+      if (!hasPerm) {
+        state = state.copyWith(
+          isScanning: false,
+          permissionDenied: true,
+          permanentlyDenied: permDeniedPermanent,
+        );
+        return;
+      }
+
+      final scanned = await LocalMusicScanner.scanDeviceAudio();
+      await ref.read(storageServiceProvider).saveLocalTracks(scanned);
+      state = state.copyWith(
+        tracks: scanned,
+        isScanning: false,
+        permissionDenied: false,
+        permanentlyDenied: false,
+        hasScannedOnce: true,
+        clearError: true,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isScanning: false,
+        hasScannedOnce: true,
+        errorMessage: 'Scan failed: $e',
+      );
+    }
+  }
+
+  Future<void> addManualTracks(List<Track> additions) async {
+    if (additions.isEmpty) return;
+    final merged = <String, Track>{
+      for (final t in state.tracks) t.id: t,
+      for (final t in additions) t.id: t,
+    }.values.toList()
+      ..sort(
+        (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+      );
+    await ref.read(storageServiceProvider).saveLocalTracks(merged);
+    state = state.copyWith(tracks: merged);
+  }
+}
+
+final localTracksProvider =
+    NotifierProvider<LocalTracksNotifier, LocalMusicState>(
+  LocalTracksNotifier.new,
+);
+
+// =============================================================================
 // Search History & Debounced Search
 // =============================================================================
 
@@ -412,6 +529,10 @@ class SearchNotifier extends Notifier<SearchState> {
         await ref.read(searchHistoryProvider.notifier).add(query);
       }
       final activeProvider = ref.read(activeSearchProviderProvider);
+      if (activeProvider == MediaProviderId.local) {
+        state = state.copyWith(isLoading: false, clearError: true);
+        return;
+      }
       final results = activeProvider == MediaProviderId.youtube
           ? await ref
               .read(youtubeDataProvider)
@@ -453,6 +574,7 @@ class SettingsState {
     required this.loudnessGainDb,
     required this.pitch,
     required this.speed,
+    this.autoScanLocalMusic = true,
     this.isClearing = false,
   });
 
@@ -465,6 +587,7 @@ class SettingsState {
   final double loudnessGainDb;
   final double pitch;
   final double speed;
+  final bool autoScanLocalMusic;
   final bool isClearing;
 
   SettingsState copyWith({
@@ -477,6 +600,7 @@ class SettingsState {
     double? loudnessGainDb,
     double? pitch,
     double? speed,
+    bool? autoScanLocalMusic,
     bool? isClearing,
   }) {
     return SettingsState(
@@ -489,6 +613,7 @@ class SettingsState {
       loudnessGainDb: loudnessGainDb ?? this.loudnessGainDb,
       pitch: pitch ?? this.pitch,
       speed: speed ?? this.speed,
+      autoScanLocalMusic: autoScanLocalMusic ?? this.autoScanLocalMusic,
       isClearing: isClearing ?? this.isClearing,
     );
   }
@@ -509,6 +634,7 @@ class SettingsNotifier extends Notifier<SettingsState> {
       loudnessGainDb: storage.loudnessGainDb,
       pitch: storage.pitch,
       speed: storage.speed,
+      autoScanLocalMusic: storage.autoScanLocalMusic,
     );
   }
 
@@ -543,6 +669,16 @@ class SettingsNotifier extends Notifier<SettingsState> {
   Future<void> setHighQualityAudio(bool enabled) async {
     await ref.read(storageServiceProvider).setHighQualityAudio(enabled);
     state = state.copyWith(highQualityAudio: enabled);
+  }
+
+  Future<void> setAutoScanLocalMusic(bool enabled) async {
+    await ref.read(storageServiceProvider).setAutoScanLocalMusic(enabled);
+    state = state.copyWith(autoScanLocalMusic: enabled);
+    if (enabled) {
+      await ref
+          .read(localTracksProvider.notifier)
+          .scanDevice(promptPermission: true);
+    }
   }
 
   Future<void> setEqEnabled(bool enabled) async {

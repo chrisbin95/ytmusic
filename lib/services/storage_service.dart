@@ -12,6 +12,7 @@ class StorageService {
   static const String _playlistsBoxName = 'playlists';
   static const String _historyBoxName = 'search_history';
   static const String _settingsBoxName = 'settings';
+  static const String _localTracksBoxName = 'local_tracks';
 
   static const String _keyCacheLimitMb = 'cache_limit_mb';
   static const String _keyRadioAutoQueue = 'radio_auto_queue';
@@ -21,11 +22,13 @@ class StorageService {
   static const String _keyLoudnessGainDb = 'loudness_gain_db';
   static const String _keyPitch = 'playback_pitch';
   static const String _keySpeed = 'playback_speed';
+  static const String _keyAutoScanLocalMusic = 'auto_scan_local_music';
 
   late Box<dynamic> _likedBox;
   late Box<dynamic> _playlistsBox;
   late Box<dynamic> _historyBox;
   late Box<dynamic> _settingsBox;
+  late Box<dynamic> _localTracksBox;
   bool _initialized = false;
 
   Future<void> init() async {
@@ -35,6 +38,7 @@ class StorageService {
     _playlistsBox = await Hive.openBox<dynamic>(_playlistsBoxName);
     _historyBox = await Hive.openBox<dynamic>(_historyBoxName);
     _settingsBox = await Hive.openBox<dynamic>(_settingsBoxName);
+    _localTracksBox = await Hive.openBox<dynamic>(_localTracksBoxName);
     _initialized = true;
   }
 
@@ -185,5 +189,33 @@ class StorageService {
 
   Future<void> setSpeed(double value) async {
     await _settingsBox.put(_keySpeed, value.clamp(0.75, 1.5));
+  }
+
+  bool get autoScanLocalMusic =>
+      (_settingsBox.get(_keyAutoScanLocalMusic) as bool?) ?? true;
+
+  Future<void> setAutoScanLocalMusic(bool enabled) async {
+    await _settingsBox.put(_keyAutoScanLocalMusic, enabled);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local Device Tracks Cache
+  // ---------------------------------------------------------------------------
+
+  List<Track> getLocalTracks() {
+    return _localTracksBox.values
+        .whereType<Map<dynamic, dynamic>>()
+        .map(Track.fromMap)
+        .toList();
+  }
+
+  Future<void> saveLocalTracks(List<Track> tracks) async {
+    await _localTracksBox.clear();
+    final entries = <String, Map<String, dynamic>>{
+      for (final track in tracks) track.id: track.toMap(),
+    };
+    if (entries.isNotEmpty) {
+      await _localTracksBox.putAll(entries);
+    }
   }
 }

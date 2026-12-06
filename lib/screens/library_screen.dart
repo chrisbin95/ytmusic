@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/playlist.dart';
 import '../models/track.dart';
@@ -19,6 +20,7 @@ class LibraryScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final likedTracks = ref.watch(likedTracksProvider);
     final playlists = ref.watch(playlistsProvider);
+    final localState = ref.watch(localTracksProvider);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -45,7 +47,20 @@ class LibraryScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           _LocalMusicCard(
-            onTap: () => _pickAndPlayLocalAudio(context, ref),
+            count: localState.tracks.length,
+            isScanning: localState.isScanning,
+            onTap: () {
+              if (localState.tracks.isEmpty && !localState.isScanning) {
+                ref
+                    .read(localTracksProvider.notifier)
+                    .scanDevice(promptPermission: true);
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const _LocalSongsScreen(),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 20),
           Row(
@@ -144,63 +159,6 @@ class LibraryScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _pickAndPlayLocalAudio(
-    BuildContext context,
-    WidgetRef ref,
-  ) async {
-    FilePickerResult? result;
-    try {
-      result = await FilePicker.platform.pickFiles(
-        type: FileType.audio,
-        allowMultiple: true,
-      );
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open file picker: $e')),
-        );
-      }
-      return;
-    }
-    if (result == null || result.files.isEmpty) return;
-
-    final tracks = <Track>[];
-    for (final file in result.files) {
-      final filePath = file.path;
-      if (filePath == null || filePath.trim().isEmpty) continue;
-      final title = p.basenameWithoutExtension(filePath);
-      tracks.add(
-        Track(
-          id: 'local:$filePath',
-          title: title.isNotEmpty ? title : file.name,
-          artist: 'Local Storage',
-          album: 'On Device',
-          thumbnailUrl: '',
-          duration: Duration.zero,
-          providerId: MediaProviderId.local.id,
-        ),
-      );
-    }
-    if (tracks.isEmpty) return;
-
-    ref.read(activeYouTubeTrackProvider.notifier).clear();
-    await ref
-        .read(audioHandlerProvider)
-        .playTrack(tracks.first, newQueue: tracks);
-
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            tracks.length == 1
-                ? 'Playing "${tracks.first.title}"'
-                : 'Queued ${tracks.length} local audio tracks',
-          ),
-        ),
-      );
-    }
-  }
-
   Future<void> _showCreatePlaylistDialog(
     BuildContext context,
     WidgetRef ref,
@@ -238,12 +196,24 @@ class LibraryScreen extends ConsumerWidget {
 }
 
 class _LocalMusicCard extends StatelessWidget {
-  const _LocalMusicCard({required this.onTap});
+  const _LocalMusicCard({
+    required this.count,
+    required this.isScanning,
+    required this.onTap,
+  });
 
+  final int count;
+  final bool isScanning;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final subtitle = isScanning
+        ? 'Scanning phone storage...'
+        : (count > 0
+            ? '$count ${count == 1 ? 'song' : 'songs'} on device'
+            : 'Tap to scan music from phone storage');
+
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(16),
@@ -264,17 +234,17 @@ class _LocalMusicCard extends StatelessWidget {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
-                Icons.folder_open_rounded,
+                Icons.library_music_rounded,
                 color: AppTheme.accentBright,
                 size: 26,
               ),
             ),
             const SizedBox(width: 14),
-            const Expanded(
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  const Text(
                     'Local Music',
                     style: TextStyle(
                       fontSize: 16,
@@ -282,10 +252,10 @@ class _LocalMusicCard extends StatelessWidget {
                       color: Colors.white,
                     ),
                   ),
-                  SizedBox(height: 2),
+                  const SizedBox(height: 2),
                   Text(
-                    'Pick audio files from phone storage',
-                    style: TextStyle(
+                    subtitle,
+                    style: const TextStyle(
                       fontSize: 13,
                       color: AppTheme.textSecondary,
                     ),
@@ -300,6 +270,207 @@ class _LocalMusicCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _LocalSongsScreen extends ConsumerWidget {
+  const _LocalSongsScreen();
+
+  Future<void> _browseManualFiles(BuildContext context, WidgetRef ref) async {
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.platform.pickFiles(
+        type: FileType.audio,
+        allowMultiple: true,
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open file picker: $e')),
+        );
+      }
+      return;
+    }
+    if (result == null || result.files.isEmpty) return;
+
+    final tracks = <Track>[];
+    for (final file in result.files) {
+      final filePath = file.path;
+      if (filePath == null || filePath.trim().isEmpty) continue;
+      final title = p.basenameWithoutExtension(filePath);
+      tracks.add(
+        Track(
+          id: 'local:$filePath',
+          title: title.isNotEmpty ? title : file.name,
+          artist: 'Local Storage',
+          album: 'On Device',
+          thumbnailUrl: '',
+          duration: Duration.zero,
+          providerId: MediaProviderId.local.id,
+        ),
+      );
+    }
+    if (tracks.isEmpty) return;
+    await ref.read(localTracksProvider.notifier).addManualTracks(tracks);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Added ${tracks.length} track(s) to Local Music'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final localState = ref.watch(localTracksProvider);
+    final localNotifier = ref.read(localTracksProvider.notifier);
+    final tracks = localState.tracks;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Local Music'),
+        actions: [
+          IconButton(
+            tooltip: 'Add File',
+            icon: const Icon(Icons.add_rounded),
+            onPressed: () => _browseManualFiles(context, ref),
+          ),
+          IconButton(
+            tooltip: 'Rescan Device',
+            icon: localState.isScanning
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            onPressed: localState.isScanning
+                ? null
+                : () => localNotifier.scanDevice(promptPermission: true),
+          ),
+          if (tracks.isNotEmpty)
+            TextButton.icon(
+              onPressed: () =>
+                  _playLibraryTrack(context, ref, tracks.first, tracks),
+              icon: const Icon(Icons.play_arrow_rounded),
+              label: const Text('Play All'),
+            ),
+        ],
+      ),
+      body: _buildBody(context, ref, localState, localNotifier, tracks),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    WidgetRef ref,
+    LocalMusicState localState,
+    LocalTracksNotifier localNotifier,
+    List<Track> tracks,
+  ) {
+    if (localState.isScanning && tracks.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: AppTheme.accentBright),
+            SizedBox(height: 12),
+            Text(
+              'Scanning phone storage for audio files...',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (localState.permissionDenied && tracks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.library_music_rounded,
+                size: 44,
+                color: AppTheme.accentBright,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Audio Permission Needed',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Allow audio access to scan and display songs stored on your phone.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  if (localState.permanentlyDenied) {
+                    openAppSettings();
+                  } else {
+                    localNotifier.scanDevice(promptPermission: true);
+                  }
+                },
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(
+                  localState.permanentlyDenied
+                      ? 'Open App Settings'
+                      : 'Scan Device Music',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (tracks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.music_off_rounded,
+                size: 44,
+                color: AppTheme.textSecondary,
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'No local music files found yet.',
+                style: TextStyle(color: AppTheme.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () =>
+                    localNotifier.scanDevice(promptPermission: true),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Scan Phone Storage'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 110),
+      itemCount: tracks.length,
+      itemBuilder: (context, index) {
+        final track = tracks[index];
+        return TrackTile(
+          track: track,
+          onTap: () => _playLibraryTrack(context, ref, track, tracks),
+        );
+      },
     );
   }
 }

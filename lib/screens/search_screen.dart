@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/home_feed.dart';
 import '../models/search_result.dart';
@@ -146,24 +147,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
           ),
-          Padding(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: Row(
               children: MediaProviderId.values.map((provider) {
                 final selected = activeProvider == provider;
-                final isYoutube = provider == MediaProviderId.youtube;
+                final icon = switch (provider) {
+                  MediaProviderId.audius => Icons.graphic_eq_rounded,
+                  MediaProviderId.youtube => Icons.ondemand_video_rounded,
+                  MediaProviderId.local => Icons.library_music_rounded,
+                };
+                final label = switch (provider) {
+                  MediaProviderId.audius => 'Audius • Background',
+                  MediaProviderId.youtube => 'YouTube • Video',
+                  MediaProviderId.local => 'Local Music',
+                };
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     avatar: Icon(
-                      isYoutube
-                          ? Icons.ondemand_video_rounded
-                          : Icons.graphic_eq_rounded,
+                      icon,
                       size: 16,
                       color: selected ? AppTheme.accentBright : Colors.white70,
                     ),
                     label: Text(
-                      isYoutube ? 'YouTube • Video' : 'Audius • Background',
+                      label,
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.white,
@@ -177,6 +186,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       ref
                           .read(activeSearchProviderProvider.notifier)
                           .select(provider);
+                      if (provider == MediaProviderId.local) {
+                        final localState = ref.read(localTracksProvider);
+                        if (localState.tracks.isEmpty &&
+                            !localState.isScanning) {
+                          ref
+                              .read(localTracksProvider.notifier)
+                              .scanDevice(promptPermission: true);
+                        }
+                        return;
+                      }
                       if (searchState.query.trim().isNotEmpty) {
                         notifier.submitSearch(searchState.query);
                       }
@@ -248,6 +267,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _buildBody(SearchState searchState, List<String> history) {
+    final activeProvider = ref.watch(activeSearchProviderProvider);
+    if (activeProvider == MediaProviderId.local) {
+      return _buildLocalMusicView(searchState.query);
+    }
+
     if (searchState.query.trim().isEmpty) {
       return _buildHomeFeed(history);
     }
@@ -411,6 +435,164 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ),
         ],
         const SliverPadding(padding: EdgeInsets.only(bottom: 110)),
+      ],
+    );
+  }
+
+  Widget _buildLocalMusicView(String rawQuery) {
+    final localState = ref.watch(localTracksProvider);
+    final localNotifier = ref.read(localTracksProvider.notifier);
+    final query = rawQuery.trim().toLowerCase();
+    final tracks = query.isEmpty
+        ? localState.tracks
+        : localState.tracks
+            .where(
+              (t) =>
+                  t.title.toLowerCase().contains(query) ||
+                  t.artist.toLowerCase().contains(query),
+            )
+            .toList();
+
+    if (localState.isScanning && localState.tracks.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: AppTheme.accentBright),
+            SizedBox(height: 12),
+            Text(
+              'Scanning phone storage for music...',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (localState.permissionDenied && localState.tracks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.library_music_rounded,
+                size: 44,
+                color: AppTheme.accentBright,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Allow Audio Access',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Allow audio storage permission to scan and list music files stored on your phone.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  if (localState.permanentlyDenied) {
+                    openAppSettings();
+                  } else {
+                    localNotifier.scanDevice(promptPermission: true);
+                  }
+                },
+                icon: const Icon(Icons.folder_open_rounded),
+                label: Text(
+                  localState.permanentlyDenied
+                      ? 'Open App Settings'
+                      : 'Scan Device Music',
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (tracks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.music_off_rounded,
+                size: 42,
+                color: AppTheme.textSecondary,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                query.isEmpty
+                    ? 'No local audio files found yet.'
+                    : 'No local songs match "$rawQuery".',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppTheme.textSecondary),
+              ),
+              if (query.isEmpty) ...[
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  onPressed: () =>
+                      localNotifier.scanDevice(promptPermission: true),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Scan Phone Storage'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${tracks.length} local ${tracks.length == 1 ? 'song' : 'songs'}',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              TextButton.icon(
+                onPressed: localState.isScanning
+                    ? null
+                    : () => localNotifier.scanDevice(promptPermission: true),
+                icon: localState.isScanning
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text('Rescan'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.only(bottom: 110),
+            itemCount: tracks.length,
+            itemBuilder: (context, index) {
+              final track = tracks[index];
+              return TrackTile(
+                track: track,
+                onTap: () => _onTrackTapped(track, tracks),
+              );
+            },
+          ),
+        ),
       ],
     );
   }

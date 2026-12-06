@@ -1,14 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:youtube_player_iframe/youtube_player_iframe.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../theme/app_theme.dart';
 
-/// Official foreground YouTube IFrame embedded player.
+/// Official foreground YouTube IFrame embedded player backed by `webview_flutter`.
 ///
-/// Complies with YouTube Terms of Service by keeping the video player visible
-/// in the foreground and pausing when the app leaves the foreground.
+/// Sets `baseUrl` to `https://com.chrisbin95.ytmusic/` and enforces
+/// `strict-origin-when-cross-origin` referrer headers so YouTube's embed
+/// origin verification succeeds cleanly without Error 152 / 153 / -1.
 class YoutubeEmbedPlayer extends StatefulWidget {
   const YoutubeEmbedPlayer({
     super.key,
@@ -21,89 +22,213 @@ class YoutubeEmbedPlayer extends StatefulWidget {
   State<YoutubeEmbedPlayer> createState() => _YoutubeEmbedPlayerState();
 }
 
-class _YoutubeEmbedPlayerState extends State<YoutubeEmbedPlayer> {
-  late final YoutubePlayerController _controller;
-  StreamSubscription<YoutubePlayerValue>? _sub;
-  YoutubeError _error = YoutubeError.none;
+class _YoutubeEmbedPlayerState extends State<YoutubeEmbedPlayer>
+    with WidgetsBindingObserver {
+  static const String _appOrigin = 'https://com.chrisbin95.ytmusic';
+  static const String _mobileChromeUa =
+      'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+
+  late final WebViewController _controller;
+  int? _errorCode;
 
   @override
   void initState() {
     super.initState();
-    _controller = YoutubePlayerController.fromVideoId(
-      videoId: widget.videoId,
-      autoPlay: true,
-      params: const YoutubePlayerParams(
-        showControls: true,
-        showFullscreenButton: true,
-        mute: false,
-        origin: 'https://www.youtube.com',
-      ),
-    );
-    _sub = _controller.listen((value) {
-      if (!mounted) return;
-      if (value.error != _error) {
-        setState(() => _error = value.error);
-      }
-    });
+    WidgetsBinding.instance.addObserver(this);
+
+    _controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(Colors.black)
+      ..setUserAgent(_mobileChromeUa)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (NavigationRequest request) {
+            if (!request.isMainFrame) {
+              return NavigationDecision.navigate;
+            }
+            final uri = Uri.tryParse(request.url);
+            if (uri == null) return NavigationDecision.prevent;
+            if (request.url == 'about:blank' ||
+                uri.host.toLowerCase() == 'com.chrisbin95.ytmusic') {
+              return NavigationDecision.navigate;
+            }
+            return NavigationDecision.prevent;
+          },
+        ),
+      )
+      ..addJavaScriptChannel(
+        'YtPlayerChannel',
+        onMessageReceived: (JavaScriptMessage message) {
+          if (!mounted) return;
+          final msg = message.message;
+          if (msg.startsWith('error:')) {
+            final code = int.tryParse(msg.substring(6).trim()) ?? -1;
+            setState(() => _errorCode = code);
+          }
+        },
+      );
+
+    _loadVideo(widget.videoId);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(
+        _controller
+            .runJavaScript(
+              'try{if(window._ytp&&_ytp.pauseVideo)_ytp.pauseVideo();}catch(e){}',
+            )
+            .catchError((_) {}),
+      );
+    }
   }
 
   @override
   void didUpdateWidget(covariant YoutubeEmbedPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.videoId != widget.videoId) {
-      if (_error != YoutubeError.none) {
-        setState(() => _error = YoutubeError.none);
+      if (_errorCode != null) {
+        setState(() => _errorCode = null);
       }
-      unawaited(_controller.loadVideoById(videoId: widget.videoId));
+      _loadVideo(widget.videoId);
     }
   }
 
   @override
   void dispose() {
-    unawaited(_sub?.cancel());
-    unawaited(_controller.close());
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(
+      _controller.loadRequest(Uri.parse('about:blank')).catchError((_) {}),
+    );
     super.dispose();
+  }
+
+  void _loadVideo(String rawId) {
+    final safeId = Uri.encodeComponent(
+      rawId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), ''),
+    );
+    // Keep embed host and iframe_api host aligned (www.youtube.com) so JS
+    // postMessage API calls (pauseVideo / onError) share matching origins.
+    final embedUrl =
+        'https://www.youtube.com/embed/$safeId?enablejsapi=1&playsinline=1&autoplay=1&rel=0&modestbranding=1&origin=$_appOrigin';
+
+    final html = '''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000;
+      overflow: hidden;
+    }
+    #ytplayer {
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <iframe
+    id="ytplayer"
+    src="$embedUrl"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+    allowfullscreen>
+  </iframe>
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script>
+    function onYouTubeIframeAPIReady() {
+      try {
+        window._ytp = new YT.Player('ytplayer', {
+          events: {
+            onError: function(event) {
+              if (window.YtPlayerChannel) {
+                YtPlayerChannel.postMessage('error:' + event.data);
+              }
+            }
+          }
+        });
+      } catch (e) {}
+    }
+  </script>
+</body>
+</html>
+''';
+
+    unawaited(_controller.loadHtmlString(html, baseUrl: '$_appOrigin/'));
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_error != YoutubeError.none) {
+    final code = _errorCode;
+    if (code != null) {
+      final isOwnerRestricted = code == 101 || code == 150;
+      final subtitle = isOwnerRestricted
+          ? 'The video owner disabled embedded playback on YouTube. Pick another upload or switch to Audius.'
+          : 'YouTube embed error ($code). Tap Retry or try another video.';
+
       return AspectRatio(
         aspectRatio: 16 / 9,
         child: Container(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
             color: AppTheme.surfaceElevated,
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.error_outline_rounded,
-                color: Colors.redAccent,
-                size: 32,
+          child: Center(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    color: Colors.redAccent,
+                    size: 26,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    isOwnerRestricted
+                        ? 'Embedding disabled by owner (Error $code)'
+                        : 'YouTube Player Error ($code)',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 11.5,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() => _errorCode = null);
+                      _loadVideo(widget.videoId);
+                    },
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Retry'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                'YouTube embed restricted (Error ${_error.code})',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'The video owner disabled embedded playback. Try another version or switch to Audius.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppTheme.textSecondary,
-                  fontSize: 12,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       );
@@ -113,10 +238,7 @@ class _YoutubeEmbedPlayerState extends State<YoutubeEmbedPlayer> {
       borderRadius: BorderRadius.circular(18),
       child: AspectRatio(
         aspectRatio: 16 / 9,
-        child: YoutubePlayer(
-          controller: _controller,
-          aspectRatio: 16 / 9,
-        ),
+        child: WebViewWidget(controller: _controller),
       ),
     );
   }

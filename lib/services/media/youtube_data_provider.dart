@@ -43,6 +43,7 @@ class YouTubeDataProvider implements MediaSearchProvider {
       'q': trimmed,
       'type': 'video',
       'videoCategoryId': '10', // Music
+      'videoEmbeddable': 'true',
       'maxResults': '20',
       'key': apiKey.trim(),
     });
